@@ -79,6 +79,7 @@ function buildSearchCandidate(candidateRepo: CandidateRepo, scorer: SearchIntent
     isArchived: repo.isArchived,
     updatedAt: repo.updatedAt,
     pushedAt: repo.pushedAt,
+    matchedFiles: [],
     matchedSignals: cloneMatchedSignals(score.matchedSignals),
     score: score.score,
     sourceUser: [...candidateRepo.sourceUser],

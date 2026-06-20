@@ -34,6 +34,7 @@ test("search candidate keys match the approved schema", () => {
     "isArchived",
     "updatedAt",
     "pushedAt",
+    "matchedFiles",
     "matchedSignals",
     "score",
     "sourceUser",

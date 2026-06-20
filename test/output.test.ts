@@ -34,6 +34,13 @@ const candidate: SearchCandidate = {
   isArchived: false,
   updatedAt: "2026-05-25T10:00:00Z",
   pushedAt: "2026-05-25T09:30:00Z",
+  matchedFiles: [
+    {
+      path: ".claude/settings.json",
+      url: "https://github.com/alice/dotfiles/blob/main/.claude/settings.json",
+      sha: "sha-alice-settings",
+    },
+  ],
   matchedSignals: [
     {
       key: "topics",
@@ -64,6 +71,7 @@ test("json formatter hides verbose fields by default", () => {
   expect("name" in firstCandidate).toBe(false);
   expect("topics" in firstCandidate).toBe(false);
   expect("matchedSignals" in firstCandidate).toBe(false);
+  expect("matchedFiles" in firstCandidate).toBe(false);
   expect("sourceUser" in firstCandidate).toBe(false);
   expect("sourceInput" in firstCandidate).toBe(false);
 });
@@ -88,6 +96,13 @@ test("json formatter includes verbose fields when requested", () => {
       evidence: "README mentions stow, zsh, and dotfiles",
     },
   ]);
+  expect(firstCandidate.matchedFiles).toEqual([
+    {
+      path: ".claude/settings.json",
+      url: "https://github.com/alice/dotfiles/blob/main/.claude/settings.json",
+      sha: "sha-alice-settings",
+    },
+  ]);
   expect(firstCandidate.sourceUser).toEqual(candidate.sourceUser);
   expect(firstCandidate.sourceInput).toEqual(candidate.sourceInput);
 });
@@ -102,6 +117,7 @@ test("output schema projects default and verbose field orders", () => {
   expect("name" in projectedDefault).toBe(false);
   expect("topics" in projectedDefault).toBe(false);
   expect("matchedSignals" in projectedDefault).toBe(false);
+  expect("matchedFiles" in projectedDefault).toBe(false);
   expect(projectedVerbose.matchedSignals).toEqual([
     {
       key: "topics",
@@ -117,6 +133,65 @@ test("output schema projects default and verbose field orders", () => {
     },
   ]);
   expect(projectedVerbose.matchedSignals).not.toBe(candidate.matchedSignals);
+  expect(projectedVerbose.matchedFiles).not.toBe(candidate.matchedFiles);
+});
+
+test("output schema can include matched file links without full verbose output", () => {
+  const projected = projectOutputCandidate(candidate, { includeMatchedFiles: true });
+
+  expect(Object.keys(projected)).toEqual([
+    "url",
+    "fullName",
+    "description",
+    "stars",
+    "forks",
+    "language",
+    "isFork",
+    "isArchived",
+    "updatedAt",
+    "pushedAt",
+    "matchedFiles",
+    "score",
+  ]);
+  expect(projected.matchedFiles).toEqual([
+    {
+      path: ".claude/settings.json",
+      url: "https://github.com/alice/dotfiles/blob/main/.claude/settings.json",
+      sha: "sha-alice-settings",
+    },
+  ]);
+  expect("matchedSignals" in projected).toBe(false);
+  expect(serializeOutputCsvRow(candidate, { includeMatchedFiles: true })).toContain(
+    ".claude/settings.json|https://github.com/alice/dotfiles/blob/main/.claude/settings.json|sha-alice-settings",
+  );
+});
+
+test("output schema includes matched file size only when present", () => {
+  const candidateWithSize: SearchCandidate = {
+    ...candidate,
+    matchedFiles: [
+      {
+        path: ".claude/settings.json",
+        url: "https://github.com/alice/dotfiles/blob/HEAD/.claude/settings.json",
+        sha: "sha-current-alice-settings",
+        size: 512,
+      },
+    ],
+  };
+
+  const projected = projectOutputCandidate(candidateWithSize, { includeMatchedFiles: true });
+
+  expect(projected.matchedFiles).toEqual([
+    {
+      path: ".claude/settings.json",
+      url: "https://github.com/alice/dotfiles/blob/HEAD/.claude/settings.json",
+      sha: "sha-current-alice-settings",
+      size: 512,
+    },
+  ]);
+  expect(serializeOutputCsvRow(candidateWithSize, { includeMatchedFiles: true })).toContain(
+    ".claude/settings.json|https://github.com/alice/dotfiles/blob/HEAD/.claude/settings.json|sha-current-alice-settings|512",
+  );
 });
 
 test("csv formatter hides verbose fields by default and escapes cells", () => {
@@ -163,6 +238,7 @@ test("csv formatter includes verbose fields when requested", () => {
       "false",
       "2026-05-25T10:00:00Z",
       "2026-05-25T09:30:00Z",
+      ".claude/settings.json|https://github.com/alice/dotfiles/blob/main/.claude/settings.json|sha-alice-settings",
       '"topics|topic match|4|topics include dotfiles;stow|signal match|5|README mentions stow, zsh, and dotfiles"',
       "9",
       "alice;bob",
@@ -185,6 +261,7 @@ test("output schema serializes csv rows through default and verbose field orders
     updatedAt: null,
     pushedAt: null,
     matchedSignals: [],
+    matchedFiles: [],
     sourceUser: [],
     sourceInput: [],
   };

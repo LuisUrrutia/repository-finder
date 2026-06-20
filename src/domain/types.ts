@@ -2,6 +2,8 @@ export type InputKind = "user" | "repository" | "url" | "file";
 
 export type SearchIntent = string;
 
+export type CodeSearchSort = "pushed" | "file-size";
+
 export interface UserRef {
   kind: "user";
   login: string;
@@ -54,11 +56,33 @@ export interface Contributor {
   isBot: boolean;
 }
 
+export interface CodeSearchMatch {
+  name: string;
+  path: string;
+  sha: string;
+  url: string;
+  size?: number;
+  repository: RepoMetadata;
+}
+
+export interface CodeSearchResult {
+  totalCount: number;
+  incompleteResults: boolean;
+  matches: readonly CodeSearchMatch[];
+}
+
 export interface MatchedSignal {
   key: string;
   label: string;
   score: number;
   evidence: string;
+}
+
+export interface MatchedFile {
+  path: string;
+  url: string;
+  sha: string;
+  size?: number;
 }
 
 export interface SearchCandidate {
@@ -75,6 +99,7 @@ export interface SearchCandidate {
   isArchived: boolean;
   updatedAt: string | null;
   pushedAt: string | null;
+  matchedFiles: readonly MatchedFile[];
   matchedSignals: readonly MatchedSignal[];
   score: number;
   sourceUser: readonly string[];
@@ -125,6 +150,7 @@ export const SEARCH_CANDIDATE_FIELDS = [
   "isArchived",
   "updatedAt",
   "pushedAt",
+  "matchedFiles",
   "matchedSignals",
   "score",
   "sourceUser",

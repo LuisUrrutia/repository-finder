@@ -1,9 +1,10 @@
-import { DEFAULT_SEARCH_CANDIDATE_FIELDS, SEARCH_CANDIDATE_FIELDS, type SearchCandidate, type MatchedSignal } from "../domain/types";
+import { DEFAULT_SEARCH_CANDIDATE_FIELDS, SEARCH_CANDIDATE_FIELDS, type MatchedFile, type SearchCandidate, type MatchedSignal } from "../domain/types";
 
 type OutputCandidateField = (typeof SEARCH_CANDIDATE_FIELDS)[number];
 
 export interface OutputOptions {
   verbose?: boolean;
+  includeMatchedFiles?: boolean;
 }
 
 export interface OutputMatchedSignal extends Record<keyof MatchedSignal, string | number> {
@@ -13,10 +14,51 @@ export interface OutputMatchedSignal extends Record<keyof MatchedSignal, string 
   evidence: string;
 }
 
+export interface OutputMatchedFile {
+  path: string;
+  url: string;
+  sha: string;
+  size?: number;
+}
+
 export type OutputCandidate = Partial<Record<OutputCandidateField, unknown>>;
 
 function selectOutputFields(options: OutputOptions = {}): readonly OutputCandidateField[] {
-  return options.verbose === true ? SEARCH_CANDIDATE_FIELDS : DEFAULT_SEARCH_CANDIDATE_FIELDS;
+  if (options.verbose === true) {
+    return SEARCH_CANDIDATE_FIELDS;
+  }
+
+  if (options.includeMatchedFiles === true) {
+    return insertAfter(DEFAULT_SEARCH_CANDIDATE_FIELDS, "pushedAt", "matchedFiles");
+  }
+
+  return DEFAULT_SEARCH_CANDIDATE_FIELDS;
+}
+
+function insertAfter(
+  fields: readonly OutputCandidateField[],
+  after: OutputCandidateField,
+  field: OutputCandidateField,
+): readonly OutputCandidateField[] {
+  const index = fields.indexOf(after);
+  if (index === -1) {
+    return [...fields, field];
+  }
+
+  return [...fields.slice(0, index + 1), field, ...fields.slice(index + 1)];
+}
+
+function projectMatchedFile(file: MatchedFile): OutputMatchedFile {
+  const output: OutputMatchedFile = {
+    path: file.path,
+    url: file.url,
+    sha: file.sha,
+  };
+  if (file.size !== undefined) {
+    output.size = file.size;
+  }
+
+  return output;
 }
 
 function projectMatchedSignal(signal: MatchedSignal): OutputMatchedSignal {
@@ -33,6 +75,10 @@ function projectOutputValue(field: OutputCandidateField, candidate: SearchCandid
 
   if (field === "matchedSignals") {
     return candidate.matchedSignals.map(projectMatchedSignal);
+  }
+
+  if (field === "matchedFiles") {
+    return candidate.matchedFiles.map(projectMatchedFile);
   }
 
   if (Array.isArray(value)) {
@@ -68,9 +114,25 @@ function serializeMatchedSignals(signals: readonly MatchedSignal[]): string {
   return signals.map(serializeMatchedSignal).join(";");
 }
 
+function serializeMatchedFile(file: MatchedFile): string {
+  const values = [file.path, file.url, file.sha];
+  if (file.size !== undefined) {
+    values.push(String(file.size));
+  }
+  return values.join("|");
+}
+
+function serializeMatchedFiles(files: readonly MatchedFile[]): string {
+  return files.map(serializeMatchedFile).join(";");
+}
+
 function serializeCsvValue(field: OutputCandidateField, candidate: SearchCandidate): string {
   if (field === "matchedSignals") {
     return serializeMatchedSignals(candidate.matchedSignals);
+  }
+
+  if (field === "matchedFiles") {
+    return serializeMatchedFiles(candidate.matchedFiles);
   }
 
   const value = candidate[field];

@@ -114,6 +114,7 @@ function candidate(fullName: string): SearchCandidate {
     isArchived: false,
     updatedAt: null,
     pushedAt: null,
+    matchedFiles: [],
     matchedSignals: [],
     score: 0,
     sourceUser: [owner],
