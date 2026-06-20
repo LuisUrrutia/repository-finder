@@ -134,6 +134,122 @@ test("supports ignore-forks as a presence-only scan flag", () => {
   }
 });
 
+test("builds code search intent from raw query with defaults and accepted output flags", () => {
+  expect(expectIntent(["--code-search", "path:**/.claude/settings.json", "--format", "csv", "--verbose", "--ignore-forks", "--no-cache"])).toEqual({
+    kind: "code-search",
+    query: "path:**/.claude/settings.json",
+    format: "csv",
+    pages: 1,
+    limit: undefined,
+    useCache: false,
+    cacheTtlSeconds: 259200,
+    verbose: true,
+    ignoreForks: true,
+    defaultBranch: false,
+    sort: "pushed",
+  });
+});
+
+test("builds code search intent from GitHub code search URL and numeric controls", () => {
+  const intent = expectIntent(["--code-search", "https://github.com/search?q=path%3A**%2F.claude%2Fsettings.json+is%3Afork&type=code", "--code-search-pages=3", "--code-search-limit", "25", "--cache-ttl", "60"]);
+
+  expect(intent).toEqual({
+    kind: "code-search",
+    query: "path:**/.claude/settings.json is:fork",
+    format: "json",
+    pages: 3,
+    limit: 25,
+    useCache: true,
+    cacheTtlSeconds: 60,
+    verbose: false,
+    ignoreForks: false,
+    defaultBranch: false,
+    sort: "pushed",
+  });
+});
+
+test("builds code search intent with default branch resolution enabled", () => {
+  const intent = expectIntent(["--code-search", "settings path:**/.claude/settings.json", "--default-branch"]);
+
+  expect(intent).toEqual({
+    kind: "code-search",
+    query: "settings path:**/.claude/settings.json",
+    format: "json",
+    pages: 1,
+    limit: undefined,
+    useCache: true,
+    cacheTtlSeconds: 259200,
+    verbose: false,
+    ignoreForks: false,
+    defaultBranch: true,
+    sort: "pushed",
+  });
+});
+
+test("builds code search intent with file-size sorting", () => {
+  expect(expectIntent(["--code-search", "settings path:**/.claude/settings.json", "--sort", "file-size"])).toMatchObject({
+    kind: "code-search",
+    query: "settings path:**/.claude/settings.json",
+    sort: "file-size",
+  });
+  expect(expectIntent(["--code-search", "settings path:**/.claude/settings.json", "--sort=pushed"])).toMatchObject({
+    kind: "code-search",
+    sort: "pushed",
+  });
+});
+
+test("rejects invalid code search sort values", () => {
+  expect(expectErrors(["--code-search", "settings path:**/.claude/settings.json", "--sort", "stars"])).toEqual([
+    "--sort must be one of: pushed, file-size",
+  ]);
+});
+
+test("rejects scan-only inputs and flags with code search", () => {
+  expect(expectErrors(["dotfiles", "--code-search", "path:**/.claude/settings.json", "alice", "--file", "inputs.txt", "--min-score", "3", "--max-contributors", "50", "--max-repos", "10", "--config-dir", "config"])).toEqual([
+    "--code-search cannot be combined with scan positional inputs.",
+    "--code-search cannot be combined with --file.",
+    "--code-search cannot be combined with --min-score.",
+    "--code-search cannot be combined with --max-contributors.",
+    "--code-search cannot be combined with --max-repos.",
+    "--code-search cannot be combined with --config-dir.",
+  ]);
+});
+
+test("rejects invalid code search page and limit values", () => {
+  expect(expectErrors(["--code-search", "path:**/.claude/settings.json", "--code-search-pages", "0", "--code-search-limit=1.5"])).toEqual([
+    "Invalid --code-search-pages value: 0. Expected a finite integer 1 or greater.",
+    "Invalid --code-search-limit value: 1.5. Expected a finite integer 1 or greater.",
+  ]);
+});
+
+test("rejects code search controls without code search mode", () => {
+  expect(expectErrors(["dotfiles", "--code-search-pages", "3", "alice"])).toEqual([
+    "--code-search-pages requires --code-search.",
+  ]);
+  expect(expectErrors(["dotfiles", "--code-search-limit=25", "alice"])).toEqual([
+    "--code-search-limit requires --code-search.",
+  ]);
+  expect(expectErrors(["dotfiles", "--code-search-pages", "3", "--code-search-limit", "25", "alice"])).toEqual([
+    "--code-search-pages requires --code-search.",
+    "--code-search-limit requires --code-search.",
+  ]);
+  expect(expectErrors(["dotfiles", "--default-branch", "alice"])).toEqual([
+    "--default-branch requires --code-search.",
+  ]);
+  expect(expectErrors(["dotfiles", "--sort", "file-size", "alice"])).toEqual([
+    "--sort requires --code-search.",
+  ]);
+});
+
+test("rejects unsupported URL values for code search", () => {
+  expect(expectErrors(["--code-search", "https://github.com/search?q=dotfiles&type=repositories"])).toEqual([
+    "--code-search URL must be a GitHub code search URL with a non-empty q parameter.",
+  ]);
+  expect(expectErrors(["--code-search", "https://github.com/search?type=code"])).toEqual([
+    "--code-search URL must be a GitHub code search URL with a non-empty q parameter.",
+  ]);
+});
+
 test("rejects short flags, option terminator, and unknown long flags", () => {
   expect(expectErrors(["-h", "--", "--unknown"])).toEqual([
     "Unknown option: -h",
@@ -143,13 +259,14 @@ test("rejects short flags, option terminator, and unknown long flags", () => {
 });
 
 test("rejects equals values for presence-only flags while keeping following tokens as inputs", () => {
-  expect(expectErrors(["--help=true", "--version=false", "--clear-cache=1", "--no-cache=false", "--verbose=false", "--ignore-forks=false"])).toEqual([
+  expect(expectErrors(["--help=true", "--version=false", "--clear-cache=1", "--no-cache=false", "--verbose=false", "--ignore-forks=false", "--default-branch=true"])).toEqual([
     "--help does not take a value.",
     "--version does not take a value.",
     "--clear-cache does not take a value.",
     "--no-cache does not take a value.",
     "--verbose does not take a value.",
     "--ignore-forks does not take a value.",
+    "--default-branch does not take a value.",
   ]);
 
   const intent = expectIntent(["dotfiles", "--no-cache", "alice"]);

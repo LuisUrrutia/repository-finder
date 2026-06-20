@@ -1,5 +1,5 @@
 import type { OutputFormat } from "../output/format";
-import type { SearchIntent } from "../domain/types";
+import type { CodeSearchSort, SearchIntent } from "../domain/types";
 
 const DEFAULT_FORMAT: OutputFormat = "json";
 const DEFAULT_MIN_SCORE = 3;
@@ -7,8 +7,8 @@ const DEFAULT_MAX_CONTRIBUTORS = 50;
 const DEFAULT_CACHE_TTL_SECONDS = 72 * 60 * 60;
 
 type ExclusiveFlag = "--help" | "--version" | "--clear-cache";
-type PresenceFlag = "--no-cache" | "--verbose" | "--ignore-forks";
-type ScalarValueFlag = "--format" | "--min-score" | "--max-contributors" | "--max-repos" | "--cache-ttl" | "--config-dir";
+type PresenceFlag = "--no-cache" | "--verbose" | "--ignore-forks" | "--default-branch";
+type ScalarValueFlag = "--format" | "--min-score" | "--max-contributors" | "--max-repos" | "--cache-ttl" | "--config-dir" | "--code-search" | "--code-search-pages" | "--code-search-limit" | "--sort";
 type ValueFlag = ScalarValueFlag | "--file";
 
 export type CommandIntent =
@@ -28,6 +28,19 @@ export type CommandIntent =
     verbose: boolean;
     ignoreForks: boolean;
     configDir: string | undefined;
+  }
+  | {
+    kind: "code-search";
+    query: string;
+    format: OutputFormat;
+    pages: number;
+    limit: number | undefined;
+    useCache: boolean;
+    cacheTtlSeconds: number;
+    verbose: boolean;
+    ignoreForks: boolean;
+    defaultBranch: boolean;
+    sort: CodeSearchSort;
   };
 
 export type ParseCommandIntentResult = { intent: CommandIntent } | { errors: string[] };
@@ -52,8 +65,13 @@ export function parseCommandIntent(args: readonly string[]): ParseCommandIntentR
   let cacheTtlSeconds = DEFAULT_CACHE_TTL_SECONDS;
   let verbose = false;
   let ignoreForks = false;
+  let defaultBranch = false;
+  let codeSearchSort: CodeSearchSort = "pushed";
   let searchIntent: SearchIntent | undefined;
   let configDir: string | undefined;
+  let codeSearchQuery: string | undefined;
+  let codeSearchPages = 1;
+  let codeSearchLimit: number | undefined;
 
   const markScanToken = () => {
     scanTokenSeen = true;
@@ -113,6 +131,9 @@ export function parseCommandIntent(args: readonly string[]): ParseCommandIntentR
       }
       if (parsed.flag === "--ignore-forks") {
         ignoreForks = true;
+      }
+      if (parsed.flag === "--default-branch") {
+        defaultBranch = true;
       }
       continue;
     }
@@ -183,6 +204,38 @@ export function parseCommandIntent(args: readonly string[]): ParseCommandIntentR
           }
           break;
         }
+        case "--code-search": {
+          const query = parseCodeSearchQuery(valueResult, errors);
+          if (firstOccurrence && query !== undefined) {
+            codeSearchQuery = query;
+          }
+          break;
+        }
+        case "--code-search-pages": {
+          const parsedNumber = parseNumberFlag(valueResult, parsed.flag, { allowZero: false, integer: true });
+          if (typeof parsedNumber === "string") {
+            errors.push(parsedNumber);
+          } else if (firstOccurrence) {
+            codeSearchPages = parsedNumber;
+          }
+          break;
+        }
+        case "--code-search-limit": {
+          const parsedNumber = parseNumberFlag(valueResult, parsed.flag, { allowZero: false, integer: true });
+          if (typeof parsedNumber === "string") {
+            errors.push(parsedNumber);
+          } else if (firstOccurrence) {
+            codeSearchLimit = parsedNumber;
+          }
+          break;
+        }
+        case "--sort": {
+          const parsedSort = parseCodeSearchSort(valueResult, errors);
+          if (firstOccurrence && parsedSort !== undefined) {
+            codeSearchSort = parsedSort;
+          }
+          break;
+        }
       }
       continue;
     }
@@ -207,6 +260,20 @@ export function parseCommandIntent(args: readonly string[]): ParseCommandIntentR
 
   if (exclusiveFlag !== undefined) {
     return { intent: exclusiveIntentFor(exclusiveFlag) };
+  }
+
+  if (codeSearchQuery !== undefined) {
+    const codeSearchErrors = validateCodeSearchMode(inputArgs, searchIntent, seenScalarFlags);
+    if (codeSearchErrors.length > 0) {
+      return { errors: codeSearchErrors };
+    }
+
+    return { intent: { kind: "code-search", query: codeSearchQuery, format, pages: codeSearchPages, limit: codeSearchLimit, useCache, cacheTtlSeconds, verbose, ignoreForks, defaultBranch, sort: codeSearchSort } };
+  }
+
+  const scanModeErrors = validateScanMode(seenScalarFlags, defaultBranch);
+  if (scanModeErrors.length > 0) {
+    return { errors: scanModeErrors };
   }
 
   if (searchIntent === undefined) {
@@ -234,7 +301,7 @@ function isExclusiveFlag(flag: string): flag is ExclusiveFlag {
 }
 
 function isPresenceFlag(flag: string): flag is PresenceFlag {
-  return flag === "--no-cache" || flag === "--verbose" || flag === "--ignore-forks";
+  return flag === "--no-cache" || flag === "--verbose" || flag === "--ignore-forks" || flag === "--default-branch";
 }
 
 function isValueFlag(flag: string): flag is ValueFlag {
@@ -244,7 +311,11 @@ function isValueFlag(flag: string): flag is ValueFlag {
     || flag === "--max-contributors"
     || flag === "--max-repos"
     || flag === "--cache-ttl"
-    || flag === "--config-dir";
+    || flag === "--config-dir"
+    || flag === "--code-search"
+    || flag === "--code-search-pages"
+    || flag === "--code-search-limit"
+    || flag === "--sort";
 }
 
 function readValue(
@@ -281,6 +352,15 @@ function parseFormat(value: string, errors: string[]): OutputFormat | undefined 
   return undefined;
 }
 
+function parseCodeSearchSort(value: string, errors: string[]): CodeSearchSort | undefined {
+  if (value === "pushed" || value === "file-size") {
+    return value;
+  }
+
+  errors.push("--sort must be one of: pushed, file-size");
+  return undefined;
+}
+
 function parseNumberFlag(value: string, flag: ScalarValueFlag, options: { allowZero: boolean; integer: boolean }): number | string {
   const parsed = Number(value);
 
@@ -291,6 +371,95 @@ function parseNumberFlag(value: string, flag: ScalarValueFlag, options: { allowZ
   }
 
   return parsed;
+}
+
+function parseCodeSearchQuery(value: string, errors: string[]): string | undefined {
+  const trimmed = value.trim();
+  if (trimmed.length === 0) {
+    errors.push("--code-search query must not be empty.");
+    return undefined;
+  }
+
+  const parsedUrl = parseUrl(trimmed);
+  if (parsedUrl === undefined) {
+    return trimmed;
+  }
+
+  const fromUrl = queryFromGitHubCodeSearchUrl(parsedUrl);
+  if (fromUrl === undefined) {
+    errors.push("--code-search URL must be a GitHub code search URL with a non-empty q parameter.");
+  }
+
+  return fromUrl;
+}
+
+function parseUrl(value: string): URL | undefined {
+  if (!value.includes("://")) {
+    return undefined;
+  }
+
+  try {
+    return new URL(value);
+  } catch {
+    return undefined;
+  }
+}
+
+function queryFromGitHubCodeSearchUrl(url: URL): string | undefined {
+  if (url.hostname !== "github.com" || url.pathname !== "/search" || url.searchParams.get("type") !== "code") {
+    return undefined;
+  }
+
+  const query = url.searchParams.get("q")?.trim();
+  return query === undefined || query.length === 0 ? undefined : query;
+}
+
+function validateCodeSearchMode(
+  inputArgs: readonly string[],
+  searchIntent: SearchIntent | undefined,
+  seenScalarFlags: ReadonlySet<ScalarValueFlag>,
+): string[] {
+  const errors: string[] = [];
+
+  if (searchIntent !== undefined || inputArgs.length > 0) {
+    errors.push("--code-search cannot be combined with scan positional inputs.");
+  }
+  if (inputArgs.includes("--file")) {
+    errors.push("--code-search cannot be combined with --file.");
+  }
+  if (seenScalarFlags.has("--min-score")) {
+    errors.push("--code-search cannot be combined with --min-score.");
+  }
+  if (seenScalarFlags.has("--max-contributors")) {
+    errors.push("--code-search cannot be combined with --max-contributors.");
+  }
+  if (seenScalarFlags.has("--max-repos")) {
+    errors.push("--code-search cannot be combined with --max-repos.");
+  }
+  if (seenScalarFlags.has("--config-dir")) {
+    errors.push("--code-search cannot be combined with --config-dir.");
+  }
+
+  return errors;
+}
+
+function validateScanMode(seenScalarFlags: ReadonlySet<ScalarValueFlag>, defaultBranch: boolean): string[] {
+  const errors: string[] = [];
+
+  if (seenScalarFlags.has("--code-search-pages")) {
+    errors.push("--code-search-pages requires --code-search.");
+  }
+  if (seenScalarFlags.has("--code-search-limit")) {
+    errors.push("--code-search-limit requires --code-search.");
+  }
+  if (defaultBranch) {
+    errors.push("--default-branch requires --code-search.");
+  }
+  if (seenScalarFlags.has("--sort")) {
+    errors.push("--sort requires --code-search.");
+  }
+
+  return errors;
 }
 
 function exclusiveIntentFor(flag: ExclusiveFlag): CommandIntent {
