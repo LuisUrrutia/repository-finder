@@ -1,4 +1,5 @@
-import type { Contributor, RepoMetadata } from "../../src/domain/types";
+import type { CodeSearchMatch, Contributor, RepoMetadata } from "../../src/domain/types";
+import type { GitHubFileMetadata, GitHubSizedFileMetadata } from "../../src/github/client";
 
 export interface GitHubUserFixture {
   login: string;
@@ -162,6 +163,35 @@ export const GITHUB_FIXTURE_USER_REPOS: Record<string, readonly RepoMetadata[]> 
   charlie: [GITHUB_FIXTURE_REPOS[6], GITHUB_FIXTURE_REPOS[2]],
 };
 
+const CLAUDE_SETTINGS_CODE_SEARCH_FIXTURE: Record<number, readonly CodeSearchMatch[]> = {
+    1: [
+      codeSearchMatch(GITHUB_FIXTURE_REPOS[0], ".claude/settings.json", "sha-alice-settings"),
+      codeSearchMatch(GITHUB_FIXTURE_REPOS[0], ".claude/settings.json.bak", "sha-alice-backup"),
+      codeSearchMatch(GITHUB_FIXTURE_REPOS[3], ".claude/settings.json", "sha-shared-settings"),
+      codeSearchMatch(GITHUB_FIXTURE_REPOS[6], ".claude/settings.json", "sha-shared-settings"),
+    ],
+    2: [
+      codeSearchMatch(GITHUB_FIXTURE_REPOS[0], ".claude/settings.local.json", "sha-alice-local"),
+    ],
+};
+
+export const GITHUB_FIXTURE_CODE_SEARCH: Record<string, Record<number, readonly CodeSearchMatch[]>> = {
+  "filename:settings.json path:.claude": CLAUDE_SETTINGS_CODE_SEARCH_FIXTURE,
+  "settings filename:settings.json path:.claude": CLAUDE_SETTINGS_CODE_SEARCH_FIXTURE,
+};
+
+export const GITHUB_FIXTURE_DEFAULT_BRANCH_FILES: Record<string, GitHubFileMetadata> = {
+  "alice/dotfiles/.claude/settings.json": { path: ".claude/settings.json", sha: "sha-current-alice-settings" },
+  "bob/config/.claude/settings.json": { path: ".claude/settings.json", sha: "sha-current-shared-settings" },
+  "charlie/workstation/.claude/settings.json": { path: ".claude/settings.json", sha: "sha-current-shared-settings" },
+};
+
+export const GITHUB_FIXTURE_DEFAULT_BRANCH_FILE_METADATA: Record<string, GitHubSizedFileMetadata> = {
+  "alice/dotfiles/.claude/settings.json": { path: ".claude/settings.json", sha: "sha-current-alice-settings", size: 512 },
+  "bob/config/.claude/settings.json": { path: ".claude/settings.json", sha: "sha-current-shared-settings", size: 4096 },
+  "charlie/workstation/.claude/settings.json": { path: ".claude/settings.json", sha: "sha-current-shared-settings", size: 4096 },
+};
+
 export function cloneRepo(repo: RepoMetadata): RepoMetadata {
   return {
     ...repo,
@@ -169,6 +199,23 @@ export function cloneRepo(repo: RepoMetadata): RepoMetadata {
   };
 }
 
+export function cloneCodeSearchMatch(match: CodeSearchMatch): CodeSearchMatch {
+  return {
+    ...match,
+    repository: cloneRepo(match.repository),
+  };
+}
+
 export function cloneContributor(contributor: Contributor): Contributor {
   return { ...contributor };
+}
+
+function codeSearchMatch(repo: RepoMetadata, path: string, sha: string): CodeSearchMatch {
+  return {
+    name: path.split("/").at(-1) ?? path,
+    path,
+    sha,
+    url: `${repo.url}/blob/main/${path}`,
+    repository: repo,
+  };
 }

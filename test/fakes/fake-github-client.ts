@@ -1,6 +1,6 @@
-import type { Contributor, RepoMetadata } from "../../src/domain/types";
-import type { GitHubClient, GitHubListOptions } from "../../src/github/client";
-import { cloneContributor, cloneRepo, GITHUB_FIXTURE_CONTRIBUTORS, GITHUB_FIXTURE_USER_REPOS } from "../fixtures/github";
+import type { CodeSearchResult, Contributor, RepoMetadata } from "../../src/domain/types";
+import type { GitHubClient, GitHubCodeSearchOptions, GitHubFileMetadata, GitHubListOptions, GitHubSizedFileMetadata } from "../../src/github/client";
+import { cloneCodeSearchMatch, cloneContributor, cloneRepo, GITHUB_FIXTURE_CODE_SEARCH, GITHUB_FIXTURE_CONTRIBUTORS, GITHUB_FIXTURE_DEFAULT_BRANCH_FILE_METADATA, GITHUB_FIXTURE_DEFAULT_BRANCH_FILES, GITHUB_FIXTURE_USER_REPOS } from "../fixtures/github";
 
 export interface FakeGitHubApiError extends Error {
   status: 403 | 429;
@@ -9,9 +9,9 @@ export interface FakeGitHubApiError extends Error {
 }
 
 export interface FakeGitHubClientCall {
-  method: "listUserRepos" | "listRepoContributors";
+  method: "listUserRepos" | "listRepoContributors" | "searchCode" | "resolveDefaultBranchFile" | "resolveDefaultBranchFileMetadata";
   target: string;
-  options: GitHubListOptions;
+  options: GitHubListOptions | GitHubCodeSearchOptions;
 }
 
 interface QueuedFailure {
@@ -47,7 +47,38 @@ export class FakeGitHubClient implements GitHubClient {
     return contributors.map(cloneContributor);
   }
 
-  private recordCall(method: FakeGitHubClientCall["method"], target: string, options: GitHubListOptions): void {
+  async searchCode(query: string, options: GitHubCodeSearchOptions = {}): Promise<CodeSearchResult> {
+    this.recordCall("searchCode", query, options);
+    this.throwQueuedFailure("searchCode", query);
+
+    const page = options.page ?? 1;
+    const matches = GITHUB_FIXTURE_CODE_SEARCH[query]?.[page] ?? [];
+    return {
+      totalCount: matches.length,
+      incompleteResults: false,
+      matches: matches.map(cloneCodeSearchMatch),
+    };
+  }
+
+  async resolveDefaultBranchFile(owner: string, repo: string, path: string): Promise<GitHubFileMetadata | undefined> {
+    const target = `${owner}/${repo}/${path}`;
+    this.recordCall("resolveDefaultBranchFile", target, {});
+    this.throwQueuedFailure("resolveDefaultBranchFile", target);
+
+    const file = GITHUB_FIXTURE_DEFAULT_BRANCH_FILES[target];
+    return file === undefined ? undefined : { ...file };
+  }
+
+  async resolveDefaultBranchFileMetadata(owner: string, repo: string, path: string): Promise<GitHubSizedFileMetadata | undefined> {
+    const target = `${owner}/${repo}/${path}`;
+    this.recordCall("resolveDefaultBranchFileMetadata", target, {});
+    this.throwQueuedFailure("resolveDefaultBranchFileMetadata", target);
+
+    const file = GITHUB_FIXTURE_DEFAULT_BRANCH_FILE_METADATA[target];
+    return file === undefined ? undefined : { ...file };
+  }
+
+  private recordCall(method: FakeGitHubClientCall["method"], target: string, options: GitHubListOptions | GitHubCodeSearchOptions): void {
     this.callOrder.push(`${method}:${target}`);
     this.calls.push({ method, target, options });
   }
