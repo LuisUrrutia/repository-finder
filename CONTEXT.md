@@ -1,6 +1,6 @@
 # Octosift
 
-Octosift is a script-first CLI for discovering repository candidates for an explicit search intent from GitHub users, repositories, URLs, and input files.
+Octosift is a Bun CLI for discovering repository candidates for an explicit search intent from GitHub users, repositories, URLs, and input files.
 
 ## Language
 

@@ -1,8 +1,14 @@
 # Octosift
 
-Octosift is a script-first Bun and TypeScript CLI for finding candidate repositories for an explicit search intent across GitHub users, repositories, URLs, and input files. It sifts GitHub repo candidates through metadata signals, then scores the strongest matches so stdout stays useful for scripts.
+Octosift is a Bun and TypeScript CLI for finding candidate repositories for an explicit search intent across GitHub users, repositories, URLs, and input files. It sifts GitHub repo candidates through metadata signals, then scores the strongest matches so stdout stays useful for scripts.
 
-Run the CLI through the package script:
+After a global install, run the CLI directly:
+
+```sh
+octosift --help
+```
+
+When working from a clone, run the CLI through the package script:
 
 ```sh
 bun run octosift -- --help
@@ -12,15 +18,21 @@ Stdout is JSON or CSV only. Warnings, partial failures, auth notices, and errors
 
 ## Install
 
-Clone the repo, then install with Bun:
+Octosift is distributed as an npm package, but the CLI runs on Bun. Install Bun first, then install Octosift globally:
+
+```sh
+npm install -g octosift
+```
+
+For source development, clone the repo and install dependencies with Bun:
 
 ```sh
 bun install
 ```
 
-That's it. There are no global install steps for the current script-first workflow.
-
 ## Quick Start
+
+The examples below use the source checkout command form. If you installed Octosift globally, replace `bun run octosift --` with `octosift`.
 
 Choose a search intent first. `dotfiles` finds likely dotfiles and dev-environment repositories. `skills` finds reusable AI-agent skill-pack repositories such as Claude skills, OpenCode skills, AI agent workflow skills, and MCP skills.
 

@@ -1,7 +1,31 @@
 {
   "name": "octosift",
   "version": "0.0.0",
-  "private": true,
+  "description": "Bun CLI for finding GitHub repository candidates that match explicit search intents.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/LuisUrrutia/octosift.git"
+  },
+  "bugs": {
+    "url": "https://github.com/LuisUrrutia/octosift/issues"
+  },
+  "homepage": "https://github.com/LuisUrrutia/octosift#readme",
+  "bin": {
+    "octosift": "./src/main.ts"
+  },
+  "files": [
+    "README.md",
+    "config",
+    "src"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "engines": {
+    "bun": ">=1.2.0"
+  },
   "type": "module",
   "scripts": {
     "octosift": "bun ./src/main.ts",
@@ -10,6 +34,9 @@
     "check": "bun run typecheck && bun run test",
     "qa": "bun run check",
     "test": "bun test",
-    "typecheck": "bunx tsc --noEmit"
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "6.0.3"
   }
 }
