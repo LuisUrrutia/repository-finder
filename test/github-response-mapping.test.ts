@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 
 import * as responseMapping from "../src/github/response-mapping";
-import { mapGitHubContributor, mapGitHubRepo } from "../src/github/response-mapping";
+import { mapGitHubCodeSearchResult, mapGitHubContributor, mapGitHubRepo } from "../src/github/response-mapping";
 
 const repoJson = {
   name: "dotfiles",
@@ -71,10 +71,28 @@ test("maps GitHub contributor responses with response-level bot classification",
   expect(mapGitHubContributor({ login: "renovate", html_url: "https://github.com/renovate", contributions: 5, type: "User" }).isBot).toBe(true);
 });
 
+test("maps GitHub code search responses with embedded repository metadata", () => {
+  const result = mapGitHubCodeSearchResult({
+    total_count: 1,
+    incomplete_results: false,
+    items: [{ name: "settings.json", path: ".claude/settings.json", sha: "blob-sha", html_url: "https://github.com/alice/dotfiles/blob/main/.claude/settings.json", repository: repoJson }],
+  });
+
+  expect(result.totalCount).toBe(1);
+  expect(result.incompleteResults).toBe(false);
+  expect(result.matches[0]).toMatchObject({
+    name: "settings.json",
+    path: ".claude/settings.json",
+    sha: "blob-sha",
+    url: "https://github.com/alice/dotfiles/blob/main/.claude/settings.json",
+  });
+  expect(result.matches[0].repository.fullName).toBe("alice/dotfiles");
+});
+
 test("keeps response mapping dependency direction narrow", async () => {
   const source = await Bun.file(new URL("../src/github/response-mapping.ts", import.meta.url).pathname).text();
 
-  expect(Object.keys(responseMapping).sort()).toEqual(["mapGitHubContributor", "mapGitHubRepo"]);
+  expect(Object.keys(responseMapping).sort()).toEqual(["mapGitHubCodeSearchResult", "mapGitHubContributor", "mapGitHubRepo"]);
   expect(source.includes("../domain/types")).toBe(true);
   expect(source.includes("../rules/bots")).toBe(true);
   expect(source.includes("./client")).toBe(false);

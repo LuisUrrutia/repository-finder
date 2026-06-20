@@ -1,4 +1,4 @@
-import type { Contributor, RepoMetadata } from "../domain/types";
+import type { CodeSearchMatch, CodeSearchResult, Contributor, RepoMetadata } from "../domain/types";
 import { isBotContributor } from "../rules/bots";
 
 interface GitHubRepoResponse {
@@ -23,6 +23,20 @@ interface GitHubContributorResponse {
   html_url: string;
   contributions: number;
   type?: string | null;
+}
+
+interface GitHubCodeSearchItemResponse {
+  name: string;
+  path: string;
+  sha: string;
+  html_url: string;
+  repository: GitHubRepoResponse;
+}
+
+interface GitHubCodeSearchResponse {
+  total_count: number;
+  incomplete_results: boolean;
+  items: readonly GitHubCodeSearchItemResponse[];
 }
 
 export function mapGitHubRepo(repo: GitHubRepoResponse): RepoMetadata {
@@ -50,5 +64,23 @@ export function mapGitHubContributor(contributor: GitHubContributorResponse): Co
     url: contributor.html_url,
     contributions: contributor.contributions,
     isBot: isBotContributor(contributor),
+  };
+}
+
+export function mapGitHubCodeSearchResult(result: GitHubCodeSearchResponse): CodeSearchResult {
+  return {
+    totalCount: result.total_count,
+    incompleteResults: result.incomplete_results,
+    matches: result.items.map(mapGitHubCodeSearchMatch),
+  };
+}
+
+function mapGitHubCodeSearchMatch(match: GitHubCodeSearchItemResponse): CodeSearchMatch {
+  return {
+    name: match.name,
+    path: match.path,
+    sha: match.sha,
+    url: match.html_url,
+    repository: mapGitHubRepo(match.repository),
   };
 }
