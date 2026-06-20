@@ -1,11 +1,11 @@
 import { expect, test } from "bun:test";
 
-import type { Contributor, NormalizedInput, RepoMetadata, SearchCandidate } from "../src/domain/types";
+import type { CodeSearchResult, Contributor, NormalizedInput, RepoMetadata, SearchCandidate } from "../src/domain/types";
 import { EXIT_CODE_PARTIAL_FAILURE, EXIT_CODE_RATE_LIMIT_EXHAUSTED, EXIT_CODE_SUCCESS } from "../src/domain/types";
-import type { GitHubClient } from "../src/github/client";
+import type { GitHubClient, GitHubFileMetadata, GitHubSizedFileMetadata } from "../src/github/client";
 import { GitHubClientError } from "../src/github/client";
 import { createSearchIntentScorer } from "../src/rules/scoring";
-import { scanInputs } from "../src/scan/index";
+import { scanCodeSearch, scanInputs } from "../src/scan/index";
 import { FakeGitHubClient, createFakeGitHubApiError } from "./fakes/fake-github-client";
 import { cloneRepo, GITHUB_FIXTURE_REPOS } from "./fixtures/github";
 
@@ -168,6 +168,150 @@ test("scanner preserves structured GitHubClientError rate-limit context", async 
   }));
 });
 
+test("code search scanner pages sequentially, emits score-zero repository candidates, and dedupes blob SHA to newest pushed repo", async () => {
+  const client = new FakeGitHubClient();
+  const result = await scanCodeSearch("settings path:**/.claude/settings.json", client, { pages: 2 });
+
+  expect(result.exitCode).toBe(EXIT_CODE_SUCCESS);
+  expect(client.callOrder).toEqual(["searchCode:settings filename:settings.json path:.claude", "searchCode:settings filename:settings.json path:.claude"]);
+  expect(client.calls.map((call) => call.options)).toEqual([{ perPage: 100, page: 1 }, { perPage: 100, page: 2 }]);
+  expect(result.candidates.map((candidate) => candidate.fullName)).toEqual(["alice/dotfiles", "bob/config"]);
+
+  const alice = findCandidate(result.candidates, "alice/dotfiles");
+  expect(alice.score).toBe(0);
+  expect(alice.pushedAt).toBe("2026-05-25T09:30:00Z");
+  expect(alice.matchedSignals.map((signal) => signal.evidence)).toEqual([
+    ".claude/settings.json (sha-alice-settings)",
+  ]);
+  expect(alice.matchedFiles).toEqual([
+    {
+      path: ".claude/settings.json",
+      url: "https://github.com/alice/dotfiles/blob/main/.claude/settings.json",
+      sha: "sha-alice-settings",
+    },
+  ]);
+  expect(alice.sourceInput).toEqual(["settings path:**/.claude/settings.json"]);
+
+  const bob = findCandidate(result.candidates, "bob/config");
+  expect(bob.isFork).toBe(true);
+  expect(bob.matchedFiles).toEqual([
+    {
+      path: ".claude/settings.json",
+      url: "https://github.com/bob/config/blob/main/.claude/settings.json",
+      sha: "sha-shared-settings",
+    },
+  ]);
+  expect(result.candidates.some((candidate) => candidate.fullName === "charlie/workstation")).toBe(false);
+});
+
+test("code search scanner can resolve matches to default branch files and drop stale results", async () => {
+  const client = new FakeGitHubClient();
+  const result = await scanCodeSearch("settings path:**/.claude/settings.json", client, { pages: 2, defaultBranch: true });
+
+  expect(result.exitCode).toBe(EXIT_CODE_SUCCESS);
+  expect(client.callOrder).toEqual([
+    "searchCode:settings filename:settings.json path:.claude",
+    "searchCode:settings filename:settings.json path:.claude",
+    "resolveDefaultBranchFile:alice/dotfiles/.claude/settings.json",
+    "resolveDefaultBranchFile:bob/config/.claude/settings.json",
+    "resolveDefaultBranchFile:charlie/workstation/.claude/settings.json",
+  ]);
+  expect(result.candidates.map((candidate) => candidate.fullName)).toEqual(["alice/dotfiles", "bob/config"]);
+
+  const alice = findCandidate(result.candidates, "alice/dotfiles");
+  expect(alice.matchedFiles).toEqual([
+    {
+      path: ".claude/settings.json",
+      url: "https://github.com/alice/dotfiles/blob/HEAD/.claude/settings.json",
+      sha: "sha-current-alice-settings",
+    },
+  ]);
+  expect(alice.matchedSignals.map((signal) => signal.evidence)).toEqual([
+    ".claude/settings.json (sha-current-alice-settings)",
+  ]);
+
+  const bob = findCandidate(result.candidates, "bob/config");
+  expect(bob.matchedFiles).toEqual([
+    {
+      path: ".claude/settings.json",
+      url: "https://github.com/bob/config/blob/HEAD/.claude/settings.json",
+      sha: "sha-current-shared-settings",
+    },
+  ]);
+  expect(result.candidates.some((candidate) => candidate.fullName === "charlie/workstation")).toBe(false);
+});
+
+test("code search scanner can sort candidates by matched default-branch file size", async () => {
+  const client = new FakeGitHubClient();
+  const result = await scanCodeSearch("settings path:**/.claude/settings.json", client, { pages: 2, defaultBranch: true, sort: "file-size" });
+
+  expect(result.exitCode).toBe(EXIT_CODE_SUCCESS);
+  expect(client.callOrder).toEqual([
+    "searchCode:settings filename:settings.json path:.claude",
+    "searchCode:settings filename:settings.json path:.claude",
+    "resolveDefaultBranchFileMetadata:alice/dotfiles/.claude/settings.json",
+    "resolveDefaultBranchFileMetadata:bob/config/.claude/settings.json",
+    "resolveDefaultBranchFileMetadata:charlie/workstation/.claude/settings.json",
+  ]);
+  expect(result.candidates.map((candidate) => candidate.fullName)).toEqual(["bob/config", "alice/dotfiles"]);
+
+  const bob = findCandidate(result.candidates, "bob/config");
+  expect(bob.matchedFiles).toEqual([
+    {
+      path: ".claude/settings.json",
+      url: "https://github.com/bob/config/blob/HEAD/.claude/settings.json",
+      sha: "sha-current-shared-settings",
+      size: 4096,
+    },
+  ]);
+
+  const alice = findCandidate(result.candidates, "alice/dotfiles");
+  expect(alice.matchedFiles).toEqual([
+    {
+      path: ".claude/settings.json",
+      url: "https://github.com/alice/dotfiles/blob/HEAD/.claude/settings.json",
+      sha: "sha-current-alice-settings",
+      size: 512,
+    },
+  ]);
+  expect(result.candidates.some((candidate) => candidate.fullName === "charlie/workstation")).toBe(false);
+});
+
+test("code search scanner honors item limit before fetching later pages", async () => {
+  const client = new FakeGitHubClient();
+  const result = await scanCodeSearch("settings path:**/.claude/settings.json", client, { pages: 3, limit: 1 });
+
+  expect(client.callOrder).toEqual(["searchCode:settings filename:settings.json path:.claude"]);
+  expect(result.candidates.map((candidate) => candidate.fullName)).toEqual(["alice/dotfiles"]);
+});
+
+test("code search scanner maps partial failures to partial output and rate limits to stop", async () => {
+  const partialClient = new FakeGitHubClient();
+  partialClient.queueFailure("searchCode", "missing", createFakeGitHubApiError(403, "code search forbidden"));
+
+  const partial = await scanCodeSearch("missing", partialClient, { pages: 2 });
+  expect(partial.exitCode).toBe(EXIT_CODE_PARTIAL_FAILURE);
+  expect(partial.warnings[0]).toMatchObject({ code: "partial-failure", input: "missing", message: "code search forbidden" });
+
+  const rateClient = new FakeGitHubClient();
+  rateClient.queueFailure("searchCode", "settings filename:settings.json path:.claude", createFakeGitHubApiError(429, "rate limited", 30));
+  const rateLimited = await scanCodeSearch("settings path:**/.claude/settings.json", rateClient, { pages: 2 });
+
+  expect(rateLimited.exitCode).toBe(EXIT_CODE_RATE_LIMIT_EXHAUSTED);
+  expect(rateLimited.warnings[0]).toMatchObject({ code: "rate-limit", retryAfterSeconds: 30 });
+  expect(rateClient.callOrder).toEqual(["searchCode:settings filename:settings.json path:.claude"]);
+});
+
+test("code search scanner reports incomplete GitHub result pages as partial output", async () => {
+  const client = new IncompleteCodeSearchClient();
+  const result = await scanCodeSearch("settings path:**/.claude/settings.json", client);
+
+  expect(result.exitCode).toBe(EXIT_CODE_PARTIAL_FAILURE);
+  expect(result.partialFailure).toBe(true);
+  expect(result.warnings[0]).toMatchObject({ code: "partial-failure", input: "settings path:**/.claude/settings.json" });
+  expect(result.candidates.map((candidate) => candidate.fullName)).toEqual(["alice/dotfiles"]);
+});
+
 function userInput(login: string): NormalizedInput {
   return {
     kind: "user",
@@ -216,6 +360,18 @@ class ManyContributorsClient implements GitHubClient {
     this.callOrder.push(`listUserRepos:${username}`);
     return [{ ...cloneRepo(GITHUB_FIXTURE_REPOS[0]), owner: username, fullName: `${username}/dotfiles`, url: `https://github.com/${username}/dotfiles` }];
   }
+
+  async searchCode(): Promise<CodeSearchResult> {
+    return emptyCodeSearchResult();
+  }
+
+  async resolveDefaultBranchFile(): Promise<GitHubFileMetadata | undefined> {
+    return undefined;
+  }
+
+  async resolveDefaultBranchFileMetadata(): Promise<GitHubSizedFileMetadata | undefined> {
+    return undefined;
+  }
 }
 
 class PatternBotContributorClient implements GitHubClient {
@@ -232,6 +388,18 @@ class PatternBotContributorClient implements GitHubClient {
   async listUserRepos(username: string): Promise<readonly RepoMetadata[]> {
     this.callOrder.push(`listUserRepos:${username}`);
     return [{ ...cloneRepo(GITHUB_FIXTURE_REPOS[0]), owner: username, fullName: `${username}/dotfiles`, url: `https://github.com/${username}/dotfiles` }];
+  }
+
+  async searchCode(): Promise<CodeSearchResult> {
+    return emptyCodeSearchResult();
+  }
+
+  async resolveDefaultBranchFile(): Promise<GitHubFileMetadata | undefined> {
+    return undefined;
+  }
+
+  async resolveDefaultBranchFileMetadata(): Promise<GitHubSizedFileMetadata | undefined> {
+    return undefined;
   }
 }
 
@@ -255,6 +423,18 @@ class MixedIntentClient implements GitHubClient {
         topics: ["agent-skill"],
       },
     ];
+  }
+
+  async searchCode(): Promise<CodeSearchResult> {
+    return emptyCodeSearchResult();
+  }
+
+  async resolveDefaultBranchFile(): Promise<GitHubFileMetadata | undefined> {
+    return undefined;
+  }
+
+  async resolveDefaultBranchFileMetadata(): Promise<GitHubSizedFileMetadata | undefined> {
+    return undefined;
   }
 }
 
@@ -285,6 +465,18 @@ class EmptyRepositoryClient implements GitHubClient {
       },
     ];
   }
+
+  async searchCode(): Promise<CodeSearchResult> {
+    return emptyCodeSearchResult();
+  }
+
+  async resolveDefaultBranchFile(): Promise<GitHubFileMetadata | undefined> {
+    return undefined;
+  }
+
+  async resolveDefaultBranchFileMetadata(): Promise<GitHubSizedFileMetadata | undefined> {
+    return undefined;
+  }
 }
 
 class StructuredFailureClient implements GitHubClient {
@@ -295,4 +487,54 @@ class StructuredFailureClient implements GitHubClient {
   async listRepoContributors(): Promise<readonly Contributor[]> {
     throw new GitHubClientError({ kind: "rate-limit", message: "secondary rate limit", retryAfterSeconds: 45 });
   }
+
+  async searchCode(): Promise<CodeSearchResult> {
+    return emptyCodeSearchResult();
+  }
+
+  async resolveDefaultBranchFile(): Promise<GitHubFileMetadata | undefined> {
+    return undefined;
+  }
+
+  async resolveDefaultBranchFileMetadata(): Promise<GitHubSizedFileMetadata | undefined> {
+    return undefined;
+  }
+}
+
+class IncompleteCodeSearchClient implements GitHubClient {
+  async listUserRepos(): Promise<readonly RepoMetadata[]> {
+    return [];
+  }
+
+  async listRepoContributors(): Promise<readonly Contributor[]> {
+    return [];
+  }
+
+  async searchCode(): Promise<CodeSearchResult> {
+    return {
+      totalCount: 1,
+      incompleteResults: true,
+      matches: [
+        {
+          name: "settings.json",
+          path: ".claude/settings.json",
+          sha: "sha-incomplete-settings",
+          url: "https://github.com/alice/dotfiles/blob/main/.claude/settings.json",
+          repository: cloneRepo(GITHUB_FIXTURE_REPOS[0]),
+        },
+      ],
+    };
+  }
+
+  async resolveDefaultBranchFile(): Promise<GitHubFileMetadata | undefined> {
+    return undefined;
+  }
+
+  async resolveDefaultBranchFileMetadata(): Promise<GitHubSizedFileMetadata | undefined> {
+    return undefined;
+  }
+}
+
+function emptyCodeSearchResult(): CodeSearchResult {
+  return { totalCount: 0, incompleteResults: false, matches: [] };
 }
