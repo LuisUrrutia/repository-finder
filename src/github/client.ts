@@ -1,12 +1,29 @@
-import type { Contributor, RateLimitInfo, RepoMetadata, ScanWarning } from "../domain/types";
+import type { CodeSearchResult, Contributor, RateLimitInfo, RepoMetadata, ScanWarning } from "../domain/types";
 
 export interface GitHubListOptions {
   perPage?: number;
 }
 
+export interface GitHubCodeSearchOptions {
+  perPage?: number;
+  page?: number;
+}
+
+export interface GitHubFileMetadata {
+  path: string;
+  sha: string;
+}
+
+export interface GitHubSizedFileMetadata extends GitHubFileMetadata {
+  size: number;
+}
+
 export interface GitHubClient {
   listUserRepos(username: string, options?: GitHubListOptions): Promise<readonly RepoMetadata[]>;
   listRepoContributors(owner: string, repo: string, options?: GitHubListOptions): Promise<readonly Contributor[]>;
+  searchCode(query: string, options?: GitHubCodeSearchOptions): Promise<CodeSearchResult>;
+  resolveDefaultBranchFile(owner: string, repo: string, path: string): Promise<GitHubFileMetadata | undefined>;
+  resolveDefaultBranchFileMetadata(owner: string, repo: string, path: string): Promise<GitHubSizedFileMetadata | undefined>;
 }
 
 export type GitHubClientKind = "gh" | "rest-token" | "rest-public";

@@ -1,8 +1,8 @@
-import type { Contributor, RateLimitInfo, RepoMetadata } from "../domain/types";
-import { GitHubClientError, type GitHubClient, type GitHubListOptions } from "./client";
-import { mapGitHubContributor, mapGitHubRepo } from "./response-mapping";
+import type { CodeSearchResult, Contributor, RateLimitInfo, RepoMetadata } from "../domain/types";
+import { GitHubClientError, type GitHubClient, type GitHubCodeSearchOptions, type GitHubFileMetadata, type GitHubListOptions, type GitHubSizedFileMetadata } from "./client";
+import { mapGitHubCodeSearchResult, mapGitHubContributor, mapGitHubRepo } from "./response-mapping";
 
-export type GitHubFetch = (input: string, init: { headers: Record<string, string> }) => Promise<Response>;
+export type GitHubFetch = (input: string, init: { headers: Record<string, string>; method?: string }) => Promise<Response>;
 
 export interface RestGitHubClientOptions {
   fetch?: GitHubFetch;
@@ -12,6 +12,13 @@ export interface RestGitHubClientOptions {
 
 type GitHubRepoResponse = Parameters<typeof mapGitHubRepo>[0];
 type GitHubContributorResponse = Parameters<typeof mapGitHubContributor>[0];
+type GitHubCodeSearchResponse = Parameters<typeof mapGitHubCodeSearchResult>[0];
+
+interface GitHubContentsFileResponse {
+  path: string;
+  sha: string;
+  size: number;
+}
 
 export class RestGitHubClient implements GitHubClient {
   private readonly fetchImpl: GitHubFetch;
@@ -34,6 +41,42 @@ export class RestGitHubClient implements GitHubClient {
     const path = `/repos/${owner}/${repo}/contributors`;
     const contributors = await this.fetchPages<GitHubContributorResponse>(path, options.perPage);
     return contributors.map(mapGitHubContributor);
+  }
+
+  async searchCode(query: string, options: GitHubCodeSearchOptions = {}): Promise<CodeSearchResult> {
+    const path = "/search/code";
+    const response = await this.fetchImpl(this.buildCodeSearchUrl(query, options), { headers: this.headers() });
+    await assertOk(response, path);
+    const body = (await response.json()) as unknown;
+
+    if (!isObject(body)) {
+      throw new GitHubClientError({ kind: "partial", endpoint: path, message: `GitHub REST returned a non-object response for ${path}` });
+    }
+
+    return mapGitHubCodeSearchResult(assertCodeSearchResponse(body, path));
+  }
+
+  async resolveDefaultBranchFile(owner: string, repo: string, path: string): Promise<GitHubFileMetadata | undefined> {
+    const endpoint = buildContentsEndpoint(owner, repo, path);
+    const response = await this.fetchImpl(`${this.baseUrl}${endpoint}`, { headers: this.headers(), method: "HEAD" });
+    if (response.status === 404) {
+      return undefined;
+    }
+
+    await assertOk(response, endpoint);
+    return defaultBranchFileFromHeaders(path, response.headers, endpoint);
+  }
+
+  async resolveDefaultBranchFileMetadata(owner: string, repo: string, path: string): Promise<GitHubSizedFileMetadata | undefined> {
+    const endpoint = buildContentsEndpoint(owner, repo, path);
+    const response = await this.fetchImpl(`${this.baseUrl}${endpoint}`, { headers: this.headers("application/vnd.github.object+json"), method: "GET" });
+    if (response.status === 404) {
+      return undefined;
+    }
+
+    await assertOk(response, endpoint);
+    const body = (await response.json()) as unknown;
+    return defaultBranchFileMetadataFromBody(body, endpoint);
   }
 
   private async fetchPages<T>(path: string, perPage = 100): Promise<T[]> {
@@ -62,9 +105,17 @@ export class RestGitHubClient implements GitHubClient {
     return url.toString();
   }
 
-  private headers(): Record<string, string> {
+  private buildCodeSearchUrl(query: string, options: GitHubCodeSearchOptions): string {
+    const url = new URL(`${this.baseUrl}/search/code`);
+    url.searchParams.set("q", query);
+    url.searchParams.set("per_page", String(options.perPage ?? 100));
+    url.searchParams.set("page", String(options.page ?? 1));
+    return url.toString();
+  }
+
+  private headers(accept = "application/vnd.github+json"): Record<string, string> {
     const headers: Record<string, string> = {
-      Accept: "application/vnd.github+json",
+      Accept: accept,
       "X-GitHub-Api-Version": "2022-11-28",
     };
 
@@ -74,6 +125,82 @@ export class RestGitHubClient implements GitHubClient {
 
     return headers;
   }
+}
+
+function buildContentsEndpoint(owner: string, repo: string, path: string): string {
+  const ownerEndpoint = `/repos/${encodeSafeSegment(owner, "/repos")}`;
+  const repoEndpoint = `${ownerEndpoint}/${encodeSafeSegment(repo, ownerEndpoint)}`;
+  const contentsEndpoint = `${repoEndpoint}/contents`;
+  return `${contentsEndpoint}/${encodePath(path, contentsEndpoint)}`;
+}
+
+function encodePath(path: string, endpoint: string): string {
+  return path.split("/").map((segment) => encodeSafeSegment(segment, endpoint)).join("/");
+}
+
+function encodeSafeSegment(segment: string, endpoint: string): string {
+  if (segment.length === 0 || segment === "." || segment === "..") {
+    throw new GitHubClientError({ kind: "partial", endpoint, message: `Refusing unsafe GitHub contents path segment for ${endpoint}` });
+  }
+
+  return encodeURIComponent(segment);
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function defaultBranchFileFromHeaders(path: string, headers: Headers, endpoint: string): GitHubFileMetadata {
+  const sha = parseBlobShaEtag(headers.get("etag"));
+  if (sha === undefined) {
+    throw new GitHubClientError({ kind: "partial", endpoint, message: `GitHub REST returned default-branch file metadata without a blob SHA for ${endpoint}` });
+  }
+
+  return { path, sha };
+}
+
+function defaultBranchFileMetadataFromBody(value: unknown, endpoint: string): GitHubSizedFileMetadata {
+  if (!isContentsFileResponse(value)) {
+    throw new GitHubClientError({ kind: "partial", endpoint, message: `GitHub REST returned invalid default-branch file metadata for ${endpoint}` });
+  }
+
+  return { path: value.path, sha: value.sha, size: value.size };
+}
+
+function isContentsFileResponse(value: unknown): value is GitHubContentsFileResponse {
+  if (!isObject(value)) {
+    return false;
+  }
+
+  const size = value.size;
+  return typeof value.path === "string"
+    && value.path.length > 0
+    && typeof value.sha === "string"
+    && value.sha.length > 0
+    && typeof size === "number"
+    && Number.isInteger(size)
+    && size >= 0;
+}
+
+function parseBlobShaEtag(value: string | null): string | undefined {
+  if (value === null) {
+    return undefined;
+  }
+
+  const normalized = value.trim().replace(/^W\//, "").replace(/^"|"$/g, "");
+  return /^[0-9a-f]{40}$/i.test(normalized) ? normalized : undefined;
+}
+
+function assertCodeSearchResponse(value: Record<string, unknown>, endpoint: string): GitHubCodeSearchResponse {
+  if (!isCodeSearchResponse(value)) {
+    throw new GitHubClientError({ kind: "partial", endpoint, message: `GitHub REST returned an invalid code-search response for ${endpoint}` });
+  }
+
+  return value;
+}
+
+function isCodeSearchResponse(value: unknown): value is GitHubCodeSearchResponse {
+  return isObject(value) && typeof value.total_count === "number" && typeof value.incomplete_results === "boolean" && Array.isArray(value.items);
 }
 
 async function assertOk(response: Response, endpoint: string): Promise<void> {
