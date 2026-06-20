@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { expect, test } from "bun:test";
 
 import { FileCache, safeCacheKey } from "../src/cache/file-cache";
-import { CachedGitHubClient, defaultCacheTtlSeconds, repoContributorsCacheKey, userReposCacheKey } from "../src/github/cached-client";
+import { CachedGitHubClient, codeSearchCacheKey, defaultBranchFileCacheKey, defaultBranchFileMetadataCacheKey, defaultCacheTtlSeconds, repoContributorsCacheKey, userReposCacheKey } from "../src/github/cached-client";
 import type { GitHubCachePartition } from "../src/github/client";
 import { FakeGitHubClient } from "./fakes/fake-github-client";
 
@@ -56,6 +56,40 @@ test("GitHub cache payload families use distinct version identity for similar ta
   expect(userKey.includes("contributor-list-v1")).toBe(false);
   expect(contributorsKey.includes("repository-list-v1")).toBe(false);
   expect(userKey).not.toBe(contributorsKey);
+});
+
+test("code search cache keys include distinct payload shape, query, page, per-page, and client partition", () => {
+  const query = "settings filename:settings.json path:.claude";
+  const firstPage = codeSearchCacheKey(query, { perPage: 100, page: 1 }, { kind: "gh" });
+  const secondPage = codeSearchCacheKey(query, { perPage: 100, page: 2 }, { kind: "gh" });
+  const restPage = codeSearchCacheKey(query, { perPage: 100, page: 1 }, { kind: "rest-token", credentialIdentity: "GH_TOKEN:sha256:test" });
+
+  expect(firstPage).toContain("code-search:code-search-result-v1:gh:");
+  expect(firstPage).toContain(query);
+  expect(firstPage).toContain("perPage=100:page=1");
+  expect(secondPage).not.toBe(firstPage);
+  expect(restPage).not.toBe(firstPage);
+  expect(safeCacheKey(firstPage)).toMatch(/^[a-f0-9]+$/);
+  expect(safeCacheKey(firstPage).length <= 200).toBe(true);
+  expect(safeCacheKey(restPage).length).toBe(32);
+});
+
+test("default branch file cache keys include distinct payload shape, target path, and partition", () => {
+  const ghKey = defaultBranchFileCacheKey("alice", "dotfiles", ".claude/settings.json", { kind: "gh" });
+  const restKey = defaultBranchFileCacheKey("alice", "dotfiles", ".claude/settings.json", { kind: "rest-token", credentialIdentity: "GH_TOKEN:sha256:test" });
+
+  expect(ghKey).toContain("default-branch-file:default-branch-file-v1:gh:alice/dotfiles/.claude/settings.json");
+  expect(restKey).not.toBe(ghKey);
+  expect(safeCacheKey(ghKey)).toMatch(/^[a-f0-9]+$/);
+});
+
+test("default branch file metadata cache keys include distinct payload shape, target path, and partition", () => {
+  const ghKey = defaultBranchFileMetadataCacheKey("alice", "dotfiles", ".claude/settings.json", { kind: "gh" });
+  const restKey = defaultBranchFileMetadataCacheKey("alice", "dotfiles", ".claude/settings.json", { kind: "rest-token", credentialIdentity: "GH_TOKEN:sha256:test" });
+
+  expect(ghKey).toContain("default-branch-file-metadata:default-branch-file-metadata-v1:gh:alice/dotfiles/.claude/settings.json");
+  expect(restKey).not.toBe(ghKey);
+  expect(safeCacheKey(ghKey)).toMatch(/^[a-f0-9]+$/);
 });
 
 test("cache keys include selected GitHub client mode and credential identity without raw tokens", () => {
@@ -145,6 +179,92 @@ test("CachedGitHubClient writes GitHub responses with the default cache TTL", as
   }
   expect(defaultCacheTtlSeconds()).toBe(259200);
   expect(cached.envelope.ttlSeconds).toBe(defaultCacheTtlSeconds());
+});
+
+test("CachedGitHubClient serves code search cache hits by query page", async () => {
+  const baseDir = await tempCacheDir();
+  const cache = new FileCache({ baseDir, now: () => 1_000 });
+  const query = "filename:settings.json path:.claude";
+  const firstInner = new FakeGitHubClient();
+  const firstClient = new CachedGitHubClient(firstInner, { cache, ttlSeconds: 60 });
+
+  const first = await firstClient.searchCode(query, { perPage: 100, page: 1 });
+  const secondInner = new FakeGitHubClient();
+  const secondClient = new CachedGitHubClient(secondInner, { cache, ttlSeconds: 60 });
+  const second = await secondClient.searchCode(query, { perPage: 100, page: 1 });
+
+  expect(first.matches.length).toBeGreaterThan(0);
+  expect(second.matches.map((match) => match.sha)).toEqual(first.matches.map((match) => match.sha));
+  expect(firstInner.callOrder).toEqual([`searchCode:${query}`]);
+  expect(secondInner.callOrder).toEqual([]);
+});
+
+test("CachedGitHubClient serves default branch file cache hits", async () => {
+  const baseDir = await tempCacheDir();
+  const cache = new FileCache({ baseDir, now: () => 1_000 });
+  const firstInner = new FakeGitHubClient();
+  const firstClient = new CachedGitHubClient(firstInner, { cache, ttlSeconds: 60 });
+
+  const first = await firstClient.resolveDefaultBranchFile("alice", "dotfiles", ".claude/settings.json");
+  const secondInner = new FakeGitHubClient();
+  const secondClient = new CachedGitHubClient(secondInner, { cache, ttlSeconds: 60 });
+  const second = await secondClient.resolveDefaultBranchFile("alice", "dotfiles", ".claude/settings.json");
+
+  expect(first).toEqual({ path: ".claude/settings.json", sha: "sha-current-alice-settings" });
+  expect(second).toEqual(first);
+  expect(firstInner.callOrder).toEqual(["resolveDefaultBranchFile:alice/dotfiles/.claude/settings.json"]);
+  expect(secondInner.callOrder).toEqual([]);
+});
+
+test("CachedGitHubClient does not cache missing default branch files", async () => {
+  const baseDir = await tempCacheDir();
+  const cache = new FileCache({ baseDir, now: () => 1_000 });
+  const firstInner = new FakeGitHubClient();
+  const firstClient = new CachedGitHubClient(firstInner, { cache, ttlSeconds: 60 });
+
+  const first = await firstClient.resolveDefaultBranchFile("alice", "dotfiles", ".claude/missing.json");
+  const secondInner = new FakeGitHubClient();
+  const secondClient = new CachedGitHubClient(secondInner, { cache, ttlSeconds: 60 });
+  const second = await secondClient.resolveDefaultBranchFile("alice", "dotfiles", ".claude/missing.json");
+
+  expect(first).toBe(undefined);
+  expect(second).toBe(undefined);
+  expect(firstInner.callOrder).toEqual(["resolveDefaultBranchFile:alice/dotfiles/.claude/missing.json"]);
+  expect(secondInner.callOrder).toEqual(["resolveDefaultBranchFile:alice/dotfiles/.claude/missing.json"]);
+});
+
+test("CachedGitHubClient serves default branch file metadata cache hits", async () => {
+  const baseDir = await tempCacheDir();
+  const cache = new FileCache({ baseDir, now: () => 1_000 });
+  const firstInner = new FakeGitHubClient();
+  const firstClient = new CachedGitHubClient(firstInner, { cache, ttlSeconds: 60 });
+
+  const first = await firstClient.resolveDefaultBranchFileMetadata("alice", "dotfiles", ".claude/settings.json");
+  const secondInner = new FakeGitHubClient();
+  const secondClient = new CachedGitHubClient(secondInner, { cache, ttlSeconds: 60 });
+  const second = await secondClient.resolveDefaultBranchFileMetadata("alice", "dotfiles", ".claude/settings.json");
+
+  expect(first).toEqual({ path: ".claude/settings.json", sha: "sha-current-alice-settings", size: 512 });
+  expect(second).toEqual(first);
+  expect(firstInner.callOrder).toEqual(["resolveDefaultBranchFileMetadata:alice/dotfiles/.claude/settings.json"]);
+  expect(secondInner.callOrder).toEqual([]);
+});
+
+test("CachedGitHubClient does not cache missing default branch file metadata", async () => {
+  const baseDir = await tempCacheDir();
+  const cache = new FileCache({ baseDir, now: () => 1_000 });
+  const firstInner = new FakeGitHubClient();
+  const firstClient = new CachedGitHubClient(firstInner, { cache, ttlSeconds: 60 });
+
+  const first = await firstClient.resolveDefaultBranchFileMetadata("alice", "dotfiles", ".claude/missing.json");
+  const secondInner = new FakeGitHubClient();
+  const secondClient = new CachedGitHubClient(secondInner, { cache, ttlSeconds: 60 });
+  const second = await secondClient.resolveDefaultBranchFileMetadata("alice", "dotfiles", ".claude/missing.json");
+
+  expect(first).toBe(undefined);
+  expect(second).toBe(undefined);
+  expect(firstInner.callOrder).toEqual(["resolveDefaultBranchFileMetadata:alice/dotfiles/.claude/missing.json"]);
+  expect(secondInner.callOrder).toEqual(["resolveDefaultBranchFileMetadata:alice/dotfiles/.claude/missing.json"]);
 });
 
 test("CachedGitHubClient refreshes stale contributor cache entries and overwrites them", async () => {

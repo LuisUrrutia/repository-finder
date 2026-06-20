@@ -1,9 +1,9 @@
-import type { Contributor, RepoMetadata } from "../domain/types";
-import type { GitHubCachePartition, GitHubClient, GitHubListOptions } from "./client";
+import type { CodeSearchResult, Contributor, RepoMetadata } from "../domain/types";
+import type { GitHubCachePartition, GitHubClient, GitHubCodeSearchOptions, GitHubFileMetadata, GitHubListOptions, GitHubSizedFileMetadata } from "./client";
 import { FileCache } from "../cache/file-cache";
 import { GitHubCachePolicy } from "./cache-policy";
 
-export { defaultCacheTtlSeconds, repoContributorsCacheKey, userReposCacheKey } from "./cache-policy";
+export { codeSearchCacheKey, defaultBranchFileCacheKey, defaultBranchFileMetadataCacheKey, defaultCacheTtlSeconds, repoContributorsCacheKey, userReposCacheKey } from "./cache-policy";
 
 export interface CachedGitHubClientOptions {
   cache?: FileCache;
@@ -26,5 +26,17 @@ export class CachedGitHubClient implements GitHubClient {
 
   async listRepoContributors(owner: string, repo: string, options: GitHubListOptions = {}): Promise<readonly Contributor[]> {
     return this.cachePolicy.readRepoContributors(owner, repo, options, () => this.inner.listRepoContributors(owner, repo, options));
+  }
+
+  async searchCode(query: string, options: GitHubCodeSearchOptions = {}): Promise<CodeSearchResult> {
+    return this.cachePolicy.readCodeSearch(query, options, () => this.inner.searchCode(query, options));
+  }
+
+  async resolveDefaultBranchFile(owner: string, repo: string, path: string): Promise<GitHubFileMetadata | undefined> {
+    return this.cachePolicy.readDefaultBranchFile(owner, repo, path, () => this.inner.resolveDefaultBranchFile(owner, repo, path));
+  }
+
+  async resolveDefaultBranchFileMetadata(owner: string, repo: string, path: string): Promise<GitHubSizedFileMetadata | undefined> {
+    return this.cachePolicy.readDefaultBranchFileMetadata(owner, repo, path, () => this.inner.resolveDefaultBranchFileMetadata(owner, repo, path));
   }
 }

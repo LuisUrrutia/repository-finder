@@ -19,6 +19,7 @@ export type CacheReadResult<T> =
   | { status: "stale"; envelope: CacheEnvelope<T> };
 
 const DEFAULT_CACHE_DIR = "~/.local/share/octosift";
+const MAX_CACHE_KEY_STEM_LENGTH = 200;
 
 export class FileCache {
   readonly baseDir: string;
@@ -97,7 +98,22 @@ export function defaultCacheDir(): string {
 }
 
 export function safeCacheKey(key: string): string {
-  return Array.from(new TextEncoder().encode(key), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const encoded = Array.from(new TextEncoder().encode(key), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  return encoded.length <= MAX_CACHE_KEY_STEM_LENGTH ? encoded : hashLongCacheKey(key);
+}
+
+function hashLongCacheKey(key: string): string {
+  const seeds = [0x811c9dc5, 0x01000193, 0x85ebca6b, 0xc2b2ae35];
+
+  for (let index = 0; index < key.length; index += 1) {
+    const code = key.charCodeAt(index);
+    seeds[0] = Math.imul(seeds[0] ^ code, 0x01000193);
+    seeds[1] = Math.imul(seeds[1] ^ code, 0x27d4eb2d);
+    seeds[2] = Math.imul(seeds[2] ^ code, 0x85ebca6b);
+    seeds[3] = Math.imul(seeds[3] ^ code, 0xc2b2ae35);
+  }
+
+  return seeds.map((seed) => (seed >>> 0).toString(16).padStart(8, "0")).join("");
 }
 
 function isEnvelope<T>(value: CacheEnvelope<T>, key: string): value is CacheEnvelope<T> {
