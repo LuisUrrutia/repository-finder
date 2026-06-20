@@ -36,6 +36,12 @@ Scan a GitHub user for reusable agent skills:
 bun run octosift -- skills LuisUrrutia
 ```
 
+Search GitHub code directly when you know the file path or content query you want. GitHub code search requires authenticated `gh` or a REST token:
+
+```sh
+bun run octosift -- --code-search 'settings path:**/.claude/settings.json'
+```
+
 Use a repository as a contributor seed. Octosift lists the repository's human contributors, skips bots, then scans each contributor's repositories one hop deep:
 
 ```sh
@@ -91,6 +97,8 @@ Input shape controls where candidates come from:
 - A repository input lists that repository's human contributors first, then lists and scores each contributor's repositories. The repository input is a contributor seed, not a request to score only that repository.
 - A GitHub URL follows the same rule after URL normalization: user URLs scan user repositories, and repository URLs scan contributor repositories one hop deep.
 
+`--code-search` is a separate mode, not a metadata scan. It does not take a search intent or scan inputs.
+
 ## Input File Format
 
 Input files are plain text and newline-delimited:
@@ -137,14 +145,15 @@ Use `--verbose` to add these fields to JSON and CSV output:
 owner
 name
 topics
+matchedFiles
 matchedSignals
 sourceUser
 sourceInput
 ```
 
-`owner`, `name`, and `topics` are hidden by default because `fullName` is the compact repository identifier. `matchedSignals` contains `{ key, label, score, evidence }` objects. `sourceUser` and `sourceInput` are arrays in verbose JSON so duplicate discoveries keep their provenance instead of being collapsed into a single source.
+`owner`, `name`, and `topics` are hidden by default because `fullName` is the compact repository identifier. `matchedFiles` contains `{ path, url, sha }` objects for code-search matches and adds `size` when file-size metadata was requested. `matchedSignals` contains `{ key, label, score, evidence }` objects. `sourceUser` and `sourceInput` are arrays in verbose JSON so duplicate discoveries keep their provenance instead of being collapsed into a single source.
 
-CSV uses the same default fields in the same order. With `--verbose`, CSV emits the full field set: `url,owner,name,fullName,description,topics,stars,forks,language,isFork,isArchived,updatedAt,pushedAt,matchedSignals,score,sourceUser,sourceInput`. Array fields are serialized with semicolons, so verbose `topics` might become `dotfiles;zsh;stow` and verbose `sourceInput` might become `alice;owner/repo`.
+CSV uses the same default fields in the same order. With `--verbose`, CSV emits the full field set: `url,owner,name,fullName,description,topics,stars,forks,language,isFork,isArchived,updatedAt,pushedAt,matchedFiles,matchedSignals,score,sourceUser,sourceInput`. Array fields are serialized with semicolons, so verbose `topics` might become `dotfiles;zsh;stow` and verbose `sourceInput` might become `alice;owner/repo`.
 
 ## Options And Defaults
 
@@ -161,7 +170,33 @@ bun run octosift -- skills LuisUrrutia --min-score 5
 - `--max-contributors <number>` limits human contributors scanned per repository. The default is `50`.
 - `--max-repos <number>` limits repositories scanned per user. The default is unlimited.
 - `--ignore-forks` omits fork repositories from final output. Forks are included by default.
-- `--verbose` includes `owner`, `name`, `topics`, `matchedSignals`, `sourceUser`, and `sourceInput` in JSON and CSV output.
+- `--verbose` includes `owner`, `name`, `topics`, `matchedFiles`, `matchedSignals`, `sourceUser`, and `sourceInput` in JSON and CSV output.
+
+Code-search controls:
+
+```sh
+bun run octosift -- --code-search 'settings path:**/.claude/settings.json' --code-search-pages 3
+bun run octosift -- --code-search 'settings path:**/.claude/settings.json' --default-branch
+bun run octosift -- --code-search 'settings path:**/.claude/settings.json' --sort file-size
+bun run octosift -- --code-search 'settings path:**/.claude/settings.json' --code-search-limit 50
+bun run octosift -- --code-search 'settings path:**/.claude/settings.json is:fork' --ignore-forks
+bun run octosift -- --code-search 'https://github.com/search?q=settings+path%3A**%2F.claude%2Fsettings.json&type=code'
+```
+
+- `--code-search <query-or-github-code-search-url>` scans GitHub code search results and emits repository-centric candidates using the existing JSON/CSV schema.
+- `--code-search-pages <n>` scans sequential result pages. The default is `1`; each page requests up to 100 code results.
+- `--code-search-limit <n>` stops after that many code result items before repository dedupe.
+- `--sort pushed|file-size` sorts code-search output by latest repository push or largest matched file byte size. The default is `pushed`. `file-size` uses matched file size, not repository `size`.
+- `--default-branch` resolves each retained code-search file against the repository's current default branch. If the file no longer exists there, that match is excluded.
+- `--format`, `--verbose`, `--ignore-forks`, `--no-cache`, and `--cache-ttl` work in code-search mode.
+- `--min-score`, `--max-contributors`, `--max-repos`, `--file`, scan positionals, and `--config-dir` are scan-only and are rejected with `--code-search`.
+- `is:fork` is accepted as the GitHub web code-search qualifier. Octosift translates it for the REST API; `--ignore-forks` remains a final output filter.
+- Code-search candidates always have `score: 0`, so final output is ordered by `pushedAt` descending.
+- Code-search output includes `matchedFiles` by default so each repository candidate shows the matched file `path`, GitHub file `url`, and blob `sha`.
+- With `--default-branch`, `matchedFiles.url` uses `/blob/HEAD/`, `matchedFiles.sha` is the current default-branch blob SHA, and identical current file contents are deduped by that SHA.
+- `--default-branch` adds one GitHub contents `HEAD` request per retained code-search match; it verifies existence and SHA without raw content fetching.
+- `--sort file-size` adds one GitHub contents metadata `GET` request per retained code-search match; Octosift keeps only `path`, `sha`, and `size` from that response and does not store or expose raw content.
+- Identical file contents are deduped by GitHub blob SHA across repositories. Octosift keeps the repository whose metadata has the newest `pushedAt` and does not clone repositories or fetch raw file contents.
 
 Cache controls:
 
@@ -171,7 +206,7 @@ bun run octosift -- dotfiles LuisUrrutia --cache-ttl 60
 bun run octosift -- --clear-cache
 ```
 
-GitHub API responses are stored in a persistent cache at `~/.local/share/octosift/`. The default cache TTL is 72 hours, or 259200 seconds. The cache covers user repository responses and repository contributor responses, but it does not cache final filtered CLI output.
+GitHub API responses are stored in a persistent cache at `~/.local/share/octosift/`. The default cache TTL is 72 hours, or 259200 seconds. The cache covers user repository responses, repository contributor responses, and code-search pages, but it does not cache final filtered CLI output.
 
 Use `--no-cache` to bypass cache reads and writes. Use `--cache-ttl <seconds>` to set a finite integer TTL, where `0` refreshes on every run. Use `--clear-cache` to delete the cache directory and exit without scanning. Use `--config-dir <dir>` to load TOML search intent definitions from that directory instead of the default `./config` directory.
 
@@ -179,7 +214,7 @@ The exclusive commands `--help`, `--version`, and `--clear-cache` cannot be comb
 
 ## Search Intents And Scoring
 
-Scoring is metadata-only. Octosift looks at repository names, descriptions, topics, fork status, and archived status. It does not inspect repository contents.
+Metadata-scan scoring is metadata-only. Octosift looks at repository names, descriptions, topics, fork status, and archived status. Metadata scans do not inspect repository contents.
 
 - Strong signals add `+5`.
 - Medium signals add `+3`.
@@ -320,7 +355,11 @@ Client selection happens once at startup, in this order:
 
 Unauthenticated REST prints this exact warning to stderr: `Using unauthenticated GitHub REST API; rate limits will be lower.`
 
-Octosift scans sequentially on purpose. It avoids parallel GitHub calls so request order stays predictable and rate-limit pressure stays lower. If GitHub reports an exhausted rate limit, scanning stops and the CLI exits with code `3`. Other recoverable request failures return partial output with warnings on stderr.
+GitHub code search requires authentication. If client selection reaches unauthenticated REST, `--code-search` exits with invalid input, prints an auth requirement to stderr, and writes nothing to stdout.
+
+Octosift scans sequentially on purpose, including code-search pages. It avoids parallel GitHub calls so request order stays predictable and rate-limit pressure stays lower. If GitHub reports an exhausted rate limit, scanning stops and the CLI exits with code `3`. Other recoverable request failures return partial output with warnings on stderr.
+
+GitHub code search has GitHub-defined limitations around authentication, query syntax, result ordering, indexing freshness, and API result windows. Octosift passes the query through without validating GitHub syntax beyond requiring a non-empty query.
 
 Exit codes:
 
@@ -331,9 +370,9 @@ Exit codes:
 
 ## v1.1 Limits
 
-Octosift v1.1 is intentionally metadata-only. It does not inspect README files, repository content, file trees, branches, dotfile paths, or other repository internals.
+Octosift v1.1 metadata scans are intentionally metadata-only. They do not inspect README files, repository content, file trees, branches, dotfile paths, or other repository internals. The separate `--code-search` mode inspects GitHub code-search result metadata only: file path, blob SHA, and embedded repository metadata.
 
-It also does not use GraphQL, cache servers, a TUI, interactive prompts, or recursive contributor expansion beyond repository to contributors to contributor repositories.
+It also does not use GraphQL, cache servers, a TUI, interactive prompts, repository cloning, raw content fetching, or recursive contributor expansion beyond repository to contributors to contributor repositories.
 
 ## Local QA
 
