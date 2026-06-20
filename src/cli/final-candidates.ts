@@ -3,16 +3,18 @@ import type { SearchCandidate } from "../domain/types";
 export interface FinalCandidateSelectionOptions {
   minScore: number;
   ignoreForks: boolean;
+  preserveOrder?: boolean;
 }
 
 export function selectFinalCandidates(
   candidates: readonly SearchCandidate[],
   options: FinalCandidateSelectionOptions,
 ): SearchCandidate[] {
-  return [...candidates]
+  const filtered = [...candidates]
     .filter((candidate) => candidate.score >= options.minScore)
-    .filter((candidate) => !options.ignoreForks || !candidate.isFork)
-    .sort(compareFinalCandidates);
+    .filter((candidate) => !options.ignoreForks || !candidate.isFork);
+
+  return options.preserveOrder === true ? filtered : filtered.sort(compareFinalCandidates);
 }
 
 function compareFinalCandidates(left: SearchCandidate, right: SearchCandidate): number {

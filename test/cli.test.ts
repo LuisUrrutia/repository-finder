@@ -227,6 +227,7 @@ test("scans a user and writes JSON by default", async () => {
   expect(output.every((candidate) => !("name" in candidate))).toBe(true);
   expect(output.every((candidate) => !("topics" in candidate))).toBe(true);
   expect(output.every((candidate) => !("matchedSignals" in candidate))).toBe(true);
+  expect(output.every((candidate) => !("matchedFiles" in candidate))).toBe(true);
   expect(output.every((candidate) => !("sourceUser" in candidate))).toBe(true);
   expect(output.every((candidate) => !("sourceInput" in candidate))).toBe(true);
   expect(client.callOrder.join(",")).toBe("listUserRepos:alice");
@@ -269,7 +270,7 @@ test("--verbose includes CSV provenance and matched signal columns", async () =>
 
   expect(exitCode).toBe(EXIT_CODE_SUCCESS);
   expect(io.stdout[0].split("\n")[0]).toBe(
-    "url,owner,name,fullName,description,topics,stars,forks,language,isFork,isArchived,updatedAt,pushedAt,matchedSignals,score,sourceUser,sourceInput",
+    "url,owner,name,fullName,description,topics,stars,forks,language,isFork,isArchived,updatedAt,pushedAt,matchedFiles,matchedSignals,score,sourceUser,sourceInput",
   );
   expect(io.stdout.join("\n")).toContain(",alice,alice");
 });
@@ -366,6 +367,123 @@ test("--ignore-forks omits fork candidates from emitted output", async () => {
 
   expect(exitCode).toBe(EXIT_CODE_SUCCESS);
   expect(output.map((candidate) => candidate.fullName)).toEqual(["alice/non-fork"]);
+});
+
+test("code search mode emits repository JSON with score zero sorted by pushedAt", async () => {
+  const io = createCliIo();
+  const client = new FakeGitHubClient();
+  const exitCode = await runCli(["--code-search", "settings path:**/.claude/settings.json", "--code-search-pages", "2", "--verbose"], io.writers, createFakeCliDependencies(client));
+  const output = JSON.parse(io.stdout.join("\n")) as Record<string, unknown>[];
+
+  expect(exitCode).toBe(EXIT_CODE_SUCCESS);
+  expect(output.map((candidate) => candidate.fullName)).toEqual(["alice/dotfiles", "bob/config"]);
+  expect(output.every((candidate) => candidate.score === 0)).toBe(true);
+  expect(output[1].isFork).toBe(true);
+  expect(output[0].pushedAt).toBe("2026-05-25T09:30:00Z");
+  expect(Array.isArray(output[0].matchedSignals)).toBe(true);
+  expect(output[0].matchedFiles).toEqual([
+    {
+      path: ".claude/settings.json",
+      url: "https://github.com/alice/dotfiles/blob/main/.claude/settings.json",
+      sha: "sha-alice-settings",
+    },
+  ]);
+  expect(client.callOrder).toEqual(["searchCode:settings filename:settings.json path:.claude", "searchCode:settings filename:settings.json path:.claude"]);
+  expect(io.stderr.join("\n")).toBe("");
+});
+
+test("code search mode supports CSV, limit, and ignore-forks without applying min score", async () => {
+  const io = createCliIo();
+  const client = new FakeGitHubClient();
+  const exitCode = await runCli(["--code-search", "settings path:**/.claude/settings.json", "--code-search-limit", "1", "--format", "csv", "--ignore-forks"], io.writers, createFakeCliDependencies(client));
+
+  expect(exitCode).toBe(EXIT_CODE_SUCCESS);
+  expect(io.stdout[0].split("\n")[0]).toBe("url,fullName,description,stars,forks,language,isFork,isArchived,updatedAt,pushedAt,matchedFiles,score");
+  expect(io.stdout.join("\n")).toContain("alice/dotfiles");
+  expect(io.stdout.join("\n")).toContain("https://github.com/alice/dotfiles/blob/main/.claude/settings.json");
+  expect(client.callOrder).toEqual(["searchCode:settings filename:settings.json path:.claude"]);
+});
+
+test("code search mode can resolve matched files against default branch", async () => {
+  const io = createCliIo();
+  const client = new FakeGitHubClient();
+  const exitCode = await runCli(["--code-search", "settings path:**/.claude/settings.json", "--code-search-limit", "1", "--default-branch"], io.writers, createFakeCliDependencies(client));
+  const output = JSON.parse(io.stdout.join("\n")) as Record<string, unknown>[];
+
+  expect(exitCode).toBe(EXIT_CODE_SUCCESS);
+  expect(output.map((candidate) => candidate.fullName)).toEqual(["alice/dotfiles"]);
+  expect(output[0].matchedFiles).toEqual([
+    {
+      path: ".claude/settings.json",
+      url: "https://github.com/alice/dotfiles/blob/HEAD/.claude/settings.json",
+      sha: "sha-current-alice-settings",
+    },
+  ]);
+  expect(client.callOrder).toEqual([
+    "searchCode:settings filename:settings.json path:.claude",
+    "resolveDefaultBranchFile:alice/dotfiles/.claude/settings.json",
+  ]);
+});
+
+test("code search mode can sort candidates by matched file size", async () => {
+  const io = createCliIo();
+  const client = new FakeGitHubClient();
+  const exitCode = await runCli(["--code-search", "settings path:**/.claude/settings.json", "--code-search-limit", "2", "--sort", "file-size"], io.writers, createFakeCliDependencies(client));
+  const output = JSON.parse(io.stdout.join("\n")) as Record<string, unknown>[];
+
+  expect(exitCode).toBe(EXIT_CODE_SUCCESS);
+  expect(output.map((candidate) => candidate.fullName)).toEqual(["bob/config", "alice/dotfiles"]);
+  expect(output[0].matchedFiles).toEqual([
+    {
+      path: ".claude/settings.json",
+      url: "https://github.com/bob/config/blob/HEAD/.claude/settings.json",
+      sha: "sha-current-shared-settings",
+      size: 4096,
+    },
+  ]);
+  expect(output[1].matchedFiles).toEqual([
+    {
+      path: ".claude/settings.json",
+      url: "https://github.com/alice/dotfiles/blob/HEAD/.claude/settings.json",
+      sha: "sha-current-alice-settings",
+      size: 512,
+    },
+  ]);
+  expect(client.callOrder).toEqual([
+    "searchCode:settings filename:settings.json path:.claude",
+    "resolveDefaultBranchFileMetadata:alice/dotfiles/.claude/settings.json",
+    "resolveDefaultBranchFileMetadata:bob/config/.claude/settings.json",
+  ]);
+});
+
+test("code search mode rejects unauthenticated REST before scanning and keeps stdout empty", async () => {
+  const io = createCliIo();
+  const warning: ScanWarning = { code: "partial-failure", message: "Using unauthenticated GitHub REST API; rate limits will be lower." };
+  const client = new FakeGitHubClient();
+  const exitCode = await runCli(["--code-search", "path:**/.claude/settings.json"], io.writers, createFakeCliDependencies(client, { kind: "rest-public", warnings: [warning] }));
+
+  expect(exitCode).toBe(1);
+  expect(io.stdout.join("\n")).toBe("");
+  expect(io.stderr.join("\n")).toContain("GitHub code search requires authentication");
+  expect(io.stderr.join("\n").includes("unauthenticated GitHub REST API")).toBe(false);
+  expect(client.callOrder).toEqual([]);
+});
+
+test("code search mode uses cache across CLI runs", async () => {
+  const cacheDir = await createTempCliCacheDir();
+  const firstIo = createCliIo();
+  const firstClient = new FakeGitHubClient();
+  const firstExit = await runCli(["--code-search", "settings path:**/.claude/settings.json"], firstIo.writers, createFakeCliDependencies(firstClient, { cacheDir }));
+
+  const secondIo = createCliIo();
+  const secondClient = new FakeGitHubClient();
+  const secondExit = await runCli(["--code-search", "settings path:**/.claude/settings.json"], secondIo.writers, createFakeCliDependencies(secondClient, { cacheDir }));
+
+  expect(firstExit).toBe(EXIT_CODE_SUCCESS);
+  expect(secondExit).toBe(EXIT_CODE_SUCCESS);
+  expect(firstClient.callOrder).toEqual(["searchCode:settings filename:settings.json path:.claude"]);
+  expect(secondClient.callOrder).toEqual([]);
+  expect(JSON.parse(secondIo.stdout.join("\n")).length).toBeGreaterThan(0);
 });
 
 test("expands --file and @path before normalizing scan inputs", async () => {
@@ -490,6 +608,7 @@ function candidateForCli(fullName: string, score: number, updatedAt: string | nu
     isArchived: false,
     updatedAt,
     pushedAt: updatedAt,
+    matchedFiles: [],
     matchedSignals: [],
     score,
     sourceUser: [owner],

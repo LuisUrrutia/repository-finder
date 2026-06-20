@@ -5,7 +5,7 @@ import { createDefaultGitHubClient } from "../github/select-client";
 import { normalizeInputs, type NormalizeInputValue, type NormalizeInputsResult } from "../input/normalize";
 import { formatOutput, type OutputFormat } from "../output/format";
 import type { OutputOptions } from "../output/schema";
-import { scanInputs, type ScanOptions } from "../scan/index";
+import { scanCodeSearch, scanInputs, type CodeSearchScanOptions, type ScanOptions } from "../scan/index";
 import { loadSearchIntentCatalog, type SearchIntentCatalog } from "../rules/search-intent-catalog";
 import { parseCommandIntent } from "./command-intent";
 import { expandCliInputArgs, type ExpandCliInputArgsOptions, type ExpandCliInputArgsResult } from "./input-expansion";
@@ -31,6 +31,7 @@ export interface CliDependencies {
   normalizeInputs(values: readonly NormalizeInputValue[]): Promise<NormalizeInputsResult>;
   createDefaultGitHubClient(): Promise<SelectedGitHubClient>;
   scanInputs(inputs: NormalizeInputsResult["inputs"], client: SelectedGitHubClient["client"], options: ScanOptions): Promise<ScanResult>;
+  scanCodeSearch(query: string, client: SelectedGitHubClient["client"], options: CodeSearchScanOptions): Promise<ScanResult>;
   formatOutput(candidates: readonly SearchCandidate[], format: OutputFormat, options?: OutputOptions): string;
   createFileCache(): FileCache;
   loadSearchIntentCatalog(options?: { configDir?: string }): ReturnType<typeof loadSearchIntentCatalog>;
@@ -39,6 +40,7 @@ export interface CliDependencies {
 export function formatUsage(): string {
   return [
     "Usage: octosift <intent> [options] <user|owner/repo|github-url|@file> [...]",
+    "       octosift --code-search <query-or-github-code-search-url> [options]",
     "",
     "Find candidate repositories for an explicit search intent from GitHub users, repositories, URLs, or input files.",
     "",
@@ -62,6 +64,11 @@ export function formatUsage(): string {
     "  --max-repos <n>            Maximum repositories scanned per user, 1 or greater (default: unlimited)",
     "  --ignore-forks             Omit fork repositories from output",
     "  --verbose                 Include matched signals and source provenance in output",
+    "  --code-search <query|url>  Search GitHub code results instead of scanning metadata inputs",
+    "  --code-search-pages <n>    GitHub code-search pages to scan, 1 or greater (default: 1)",
+    "  --code-search-limit <n>    Maximum code-search result items to scan, 1 or greater",
+    "  --sort <pushed|file-size>  Sort code-search output by latest push or matched file size (default: pushed)",
+    "  --default-branch          Resolve code-search file matches against each repo's default branch",
     "  --no-cache                 Disable persistent GitHub API response cache",
     "  --cache-ttl <seconds>      Cache TTL in finite seconds, 0 or greater (default: 259200)",
     "  --config-dir <dir>         Load TOML search intent definitions from a config directory",
@@ -133,6 +140,26 @@ export async function runCli(args: string[], writers: Partial<CliWriters> = {}, 
 
       return result.exitCode;
     }
+    case "code-search": {
+      const runtime = await configureRuntime(resolvedWriters, resolvedDependencies, intent.useCache, intent.cacheTtlSeconds, { writeWarnings: false });
+      if (runtime === undefined) {
+        return EXIT_CODE_INVALID_INPUT;
+      }
+
+      if (runtime.kind === "rest-public") {
+        writeErrors(resolvedWriters, ["GitHub code search requires authentication. Run `gh auth login` or set GH_TOKEN/GITHUB_TOKEN."]);
+        return EXIT_CODE_INVALID_INPUT;
+      }
+
+      writeWarnings(resolvedWriters, runtime.warnings);
+      const result = await resolvedDependencies.scanCodeSearch(intent.query, runtime.client, { pages: intent.pages, limit: intent.limit, defaultBranch: intent.defaultBranch, sort: intent.sort });
+      const candidates = selectFinalCandidates(result.candidates, { minScore: 0, ignoreForks: intent.ignoreForks, preserveOrder: intent.sort === "file-size" });
+
+      writeOutput(resolvedWriters, resolvedDependencies.formatOutput(candidates, intent.format, { verbose: intent.verbose, includeMatchedFiles: true }));
+      writeWarnings(resolvedWriters, result.warnings);
+
+      return result.exitCode;
+    }
   }
 }
 
@@ -149,6 +176,7 @@ function resolveDependencies(dependencies: Partial<CliDependencies>): CliDepende
     normalizeInputs,
     createDefaultGitHubClient,
     scanInputs,
+    scanCodeSearch,
     formatOutput,
     createFileCache: () => new FileCache(),
     loadSearchIntentCatalog,
@@ -174,10 +202,13 @@ async function configureRuntime(
   dependencies: CliDependencies,
   useCache: boolean,
   cacheTtlSeconds: number,
+  options: { writeWarnings: boolean } = { writeWarnings: true },
 ): Promise<SelectedGitHubClient | undefined> {
   try {
     const runtime = await prepareRuntime({ useCache, cacheTtlSeconds }, dependencies);
-    writeWarnings(writers, runtime.warnings);
+    if (options.writeWarnings) {
+      writeWarnings(writers, runtime.warnings);
+    }
     return runtime;
   } catch (error) {
     writeErrors(writers, [formatClientConfigurationError(error)]);
