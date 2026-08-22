@@ -4,7 +4,7 @@
 
 ### Issue tracker
 
-Issues are tracked in GitHub Issues for `LuisUrrutia/repository-finder`. See `docs/agents/issue-tracker.md`.
+Issues are tracked in GitHub Issues for `LuisUrrutia/octosift`. See `docs/agents/issue-tracker.md`.
 
 ### Triage labels
 
