@@ -1,6 +1,6 @@
-import type { CodeSearchResult, Contributor, RepoMetadata } from "../../src/domain/types";
+import type { CodeSearchResult, Contributor, GitHubOwnerProfile, RepoMetadata } from "../../src/domain/types";
 import type { GitHubClient, GitHubCodeSearchOptions, GitHubFileMetadata, GitHubListOptions, GitHubSizedFileMetadata } from "../../src/github/client";
-import { cloneCodeSearchMatch, cloneContributor, cloneRepo, GITHUB_FIXTURE_CODE_SEARCH, GITHUB_FIXTURE_CONTRIBUTORS, GITHUB_FIXTURE_DEFAULT_BRANCH_FILE_METADATA, GITHUB_FIXTURE_DEFAULT_BRANCH_FILES, GITHUB_FIXTURE_USER_REPOS } from "../fixtures/github";
+import { cloneCodeSearchMatch, cloneContributor, cloneRepo, GITHUB_FIXTURE_CODE_SEARCH, GITHUB_FIXTURE_CONTRIBUTORS, GITHUB_FIXTURE_DEFAULT_BRANCH_FILE_METADATA, GITHUB_FIXTURE_DEFAULT_BRANCH_FILES, GITHUB_FIXTURE_OWNER_PROFILES, GITHUB_FIXTURE_USER_REPOS } from "../fixtures/github";
 
 export interface FakeGitHubApiError extends Error {
   status: 403 | 429;
@@ -9,7 +9,7 @@ export interface FakeGitHubApiError extends Error {
 }
 
 export interface FakeGitHubClientCall {
-  method: "listUserRepos" | "listRepoContributors" | "searchCode" | "resolveDefaultBranchFile" | "resolveDefaultBranchFileMetadata";
+  method: "getOwnerProfile" | "getRepository" | "listUserRepos" | "listRepoContributors" | "searchCode" | "resolveDefaultBranchFile" | "resolveDefaultBranchFileMetadata";
   target: string;
   options: GitHubListOptions | GitHubCodeSearchOptions;
 }
@@ -28,6 +28,25 @@ export class FakeGitHubClient implements GitHubClient {
 
   queueFailure(method: QueuedFailure["method"], target: string, error: FakeGitHubApiError): void {
     this.failures.push({ method, target, error });
+  }
+
+  async getOwnerProfile(username: string): Promise<GitHubOwnerProfile> {
+    this.recordCall("getOwnerProfile", username, {});
+    this.throwQueuedFailure("getOwnerProfile", username);
+
+    return { ...(GITHUB_FIXTURE_OWNER_PROFILES[username] ?? { login: username, followers: 0 }) };
+  }
+
+  async getRepository(owner: string, repo: string): Promise<RepoMetadata> {
+    const target = `${owner}/${repo}`;
+    this.recordCall("getRepository", target, {});
+    this.throwQueuedFailure("getRepository", target);
+
+    const repository = Object.values(GITHUB_FIXTURE_USER_REPOS).flat().find((candidate) => candidate.fullName === target);
+    if (repository === undefined) {
+      throw new Error(`Missing repository fixture: ${target}`);
+    }
+    return cloneRepo(repository);
   }
 
   async listUserRepos(username: string, options: GitHubListOptions = {}): Promise<readonly RepoMetadata[]> {

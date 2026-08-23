@@ -20,7 +20,7 @@ const repoPageOne = [
     archived: false,
     updated_at: "2026-05-25T10:00:00Z",
     pushed_at: "2026-05-25T09:30:00Z",
-    owner: { login: "alice" },
+    owner: { login: "alice", type: "User" },
   },
 ];
 
@@ -39,7 +39,7 @@ const repoPageTwo = [
     archived: true,
     updated_at: null,
     pushed_at: null,
-    owner: { login: "alice" },
+    owner: { login: "alice", type: "User" },
   },
 ];
 
@@ -62,6 +62,40 @@ const codeSearchResponse = {
   ],
 };
 
+const ownerProfileResponse = {
+  login: "alice",
+  followers: 123,
+};
+
+test("gh adapter fetches and maps an owner profile", async () => {
+  const commands: GhCommand[] = [];
+  const client = new GhGitHubClient({
+    run: async (command) => {
+      commands.push(command);
+      return { stdout: JSON.stringify(ownerProfileResponse) };
+    },
+  });
+
+  const profile = await client.getOwnerProfile("alice");
+
+  expect(commands[0].args).toEqual(["api", "/users/alice", "--method", "GET"]);
+  expect(commands[0].env.GH_PROMPT_DISABLED).toBe("1");
+  expect(profile).toEqual({ login: "alice", followers: 123 });
+});
+
+test("gh adapter rejects malformed owner profile metrics", async () => {
+  const client = new GhGitHubClient({
+    run: async () => ({ stdout: JSON.stringify({ login: "alice", followers: -1 }) }),
+  });
+
+  try {
+    await client.getOwnerProfile("alice");
+    throw new Error("expected partial error");
+  } catch (error) {
+    expect(error).toMatchObject({ kind: "partial", endpoint: "/users/alice" });
+  }
+});
+
 test("gh adapter invokes gh api with disabled prompts and returns mapped repos", async () => {
   const commands: GhCommand[] = [];
   const client = new GhGitHubClient({
@@ -80,6 +114,21 @@ test("gh adapter invokes gh api with disabled prompts and returns mapped repos",
   expect(commands[0].env.GH_PROMPT_DISABLED).toBe("1");
   expect(commands[0].env.GH_TOKEN).toBe("token");
   expect(repos[0].fullName).toBe("alice/dotfiles");
+});
+
+test("gh adapter fetches complete repository metadata", async () => {
+  const commands: GhCommand[] = [];
+  const client = new GhGitHubClient({
+    run: async (command) => {
+      commands.push(command);
+      return { stdout: JSON.stringify(repoPageOne[0]) };
+    },
+  });
+
+  const repository = await client.getRepository("alice", "dotfiles");
+
+  expect(commands[0].args).toEqual(["api", "/repos/alice/dotfiles", "--method", "GET"]);
+  expect(repository).toMatchObject({ fullName: "alice/dotfiles", stars: 42 });
 });
 
 test("gh adapter uses contributors endpoint and returns mapped contributors", async () => {
@@ -298,6 +347,52 @@ test("REST adapter follows pagination sequentially and maps repos", async () => 
   expect(calls[1]).toContain("page=2");
   expect(repos.length).toBe(2);
   expect(repos[1].fullName).toBe("alice/terminal-setup");
+});
+
+test("REST adapter fetches complete repository metadata", async () => {
+  const calls: string[] = [];
+  const client = new RestGitHubClient({
+    fetch: async (url) => {
+      calls.push(url);
+      return jsonResponse(repoPageOne[0]);
+    },
+    baseUrl: "https://api.github.test",
+  });
+
+  const repository = await client.getRepository("alice", "dotfiles");
+
+  expect(calls).toEqual(["https://api.github.test/repos/alice/dotfiles"]);
+  expect(repository).toMatchObject({ fullName: "alice/dotfiles", stars: 42 });
+});
+
+test("REST adapter fetches and maps an owner profile", async () => {
+  const calls: Array<{ url: string; accept: string | undefined }> = [];
+  const client = new RestGitHubClient({
+    fetch: async (url, init) => {
+      calls.push({ url, accept: init.headers.Accept });
+      return jsonResponse(ownerProfileResponse);
+    },
+    baseUrl: "https://api.github.test",
+  });
+
+  const profile = await client.getOwnerProfile("alice");
+
+  expect(calls).toEqual([{ url: "https://api.github.test/users/alice", accept: "application/vnd.github+json" }]);
+  expect(profile).toEqual({ login: "alice", followers: 123 });
+});
+
+test("REST adapter rejects malformed owner profile metrics", async () => {
+  const client = new RestGitHubClient({
+    fetch: async () => jsonResponse({ login: "alice", followers: 1.5 }),
+    baseUrl: "https://api.github.test",
+  });
+
+  try {
+    await client.getOwnerProfile("alice");
+    throw new Error("expected partial error");
+  } catch (error) {
+    expect(error).toMatchObject({ kind: "partial", endpoint: "/users/alice" });
+  }
 });
 
 test("REST adapter returns mapped contributors", async () => {

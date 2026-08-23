@@ -57,6 +57,7 @@ function buildCandidateRepo(event: CandidateRepoEvent): CandidateRepo {
 function snapshotRepo(repo: RepoMetadata): RepoMetadata {
   return {
     owner: repo.owner,
+    ownerType: repo.ownerType,
     name: repo.name,
     fullName: repo.fullName,
     url: repo.url,

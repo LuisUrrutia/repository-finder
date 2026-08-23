@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 
 import * as responseMapping from "../src/github/response-mapping";
-import { mapGitHubCodeSearchResult, mapGitHubContributor, mapGitHubRepo } from "../src/github/response-mapping";
+import { mapGitHubCodeSearchResult, mapGitHubContributor, mapGitHubOwnerProfile, mapGitHubRepo } from "../src/github/response-mapping";
 
 const repoJson = {
   name: "dotfiles",
@@ -17,7 +17,7 @@ const repoJson = {
   archived: false,
   updated_at: "2026-05-25T10:00:00Z",
   pushed_at: null,
-  owner: { login: "alice" },
+  owner: { login: "alice", type: "User" },
 };
 
 test("maps GitHub repository responses to domain metadata", () => {
@@ -25,6 +25,7 @@ test("maps GitHub repository responses to domain metadata", () => {
 
   expect(repo).toEqual({
     owner: "alice",
+    ownerType: "User",
     name: "dotfiles",
     fullName: "alice/dotfiles",
     url: "https://github.com/alice/dotfiles",
@@ -49,6 +50,11 @@ test("keeps current loose repository default mapping", () => {
     language: undefined,
     updated_at: undefined,
     pushed_at: undefined,
+    stargazers_count: undefined,
+    forks_count: undefined,
+    size: undefined,
+    fork: undefined,
+    archived: undefined,
   });
 
   expect(repo.description).toBe(null);
@@ -56,6 +62,11 @@ test("keeps current loose repository default mapping", () => {
   expect(repo.language).toBe(null);
   expect(repo.updatedAt).toBe(null);
   expect(repo.pushedAt).toBe(null);
+  expect(repo.stars).toBe(0);
+  expect(repo.forks).toBe(0);
+  expect(repo.size).toBe(0);
+  expect(repo.isFork).toBe(false);
+  expect(repo.isArchived).toBe(false);
 });
 
 test("maps GitHub contributor responses with response-level bot classification", () => {
@@ -69,6 +80,10 @@ test("maps GitHub contributor responses with response-level bot classification",
   expect(mapGitHubContributor({ login: "github-actions", html_url: "https://github.com/actions", contributions: 3, type: "Bot" }).isBot).toBe(true);
   expect(mapGitHubContributor({ login: "dependabot[bot]", html_url: "https://github.com/apps/dependabot", contributions: 4, type: "User" }).isBot).toBe(true);
   expect(mapGitHubContributor({ login: "renovate", html_url: "https://github.com/renovate", contributions: 5, type: "User" }).isBot).toBe(true);
+});
+
+test("maps GitHub owner profile metrics", () => {
+  expect(mapGitHubOwnerProfile({ login: "alice", followers: 123 })).toEqual({ login: "alice", followers: 123 });
 });
 
 test("maps GitHub code search responses with embedded repository metadata", () => {
@@ -92,7 +107,7 @@ test("maps GitHub code search responses with embedded repository metadata", () =
 test("keeps response mapping dependency direction narrow", async () => {
   const source = await Bun.file(new URL("../src/github/response-mapping.ts", import.meta.url).pathname).text();
 
-  expect(Object.keys(responseMapping).sort()).toEqual(["mapGitHubCodeSearchResult", "mapGitHubContributor", "mapGitHubRepo"]);
+  expect(Object.keys(responseMapping).sort()).toEqual(["mapGitHubCodeSearchResult", "mapGitHubContributor", "mapGitHubOwnerProfile", "mapGitHubRepo"]);
   expect(source.includes("../domain/types")).toBe(true);
   expect(source.includes("../rules/bots")).toBe(true);
   expect(source.includes("./client")).toBe(false);

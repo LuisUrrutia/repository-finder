@@ -7,7 +7,7 @@ const DEFAULT_MAX_CONTRIBUTORS = 50;
 const DEFAULT_CACHE_TTL_SECONDS = 72 * 60 * 60;
 
 type ExclusiveFlag = "--help" | "--version" | "--clear-cache";
-type PresenceFlag = "--no-cache" | "--verbose" | "--ignore-forks" | "--default-branch";
+type PresenceFlag = "--no-cache" | "--verbose" | "--ignore-forks" | "--ignore-organizations" | "--default-branch";
 type ScalarValueFlag = "--format" | "--min-score" | "--max-contributors" | "--max-repos" | "--cache-ttl" | "--config-dir" | "--code-search" | "--code-search-pages" | "--code-search-limit" | "--sort";
 type ValueFlag = ScalarValueFlag | "--file";
 
@@ -27,6 +27,7 @@ export type CommandIntent =
     cacheTtlSeconds: number;
     verbose: boolean;
     ignoreForks: boolean;
+    ignoreOrganizations: boolean;
     configDir: string | undefined;
   }
   | {
@@ -39,6 +40,7 @@ export type CommandIntent =
     cacheTtlSeconds: number;
     verbose: boolean;
     ignoreForks: boolean;
+    ignoreOrganizations: boolean;
     defaultBranch: boolean;
     sort: CodeSearchSort;
   };
@@ -65,6 +67,7 @@ export function parseCommandIntent(args: readonly string[]): ParseCommandIntentR
   let cacheTtlSeconds = DEFAULT_CACHE_TTL_SECONDS;
   let verbose = false;
   let ignoreForks = false;
+  let ignoreOrganizations = false;
   let defaultBranch = false;
   let codeSearchSort: CodeSearchSort = "pushed";
   let searchIntent: SearchIntent | undefined;
@@ -131,6 +134,9 @@ export function parseCommandIntent(args: readonly string[]): ParseCommandIntentR
       }
       if (parsed.flag === "--ignore-forks") {
         ignoreForks = true;
+      }
+      if (parsed.flag === "--ignore-organizations") {
+        ignoreOrganizations = true;
       }
       if (parsed.flag === "--default-branch") {
         defaultBranch = true;
@@ -268,7 +274,7 @@ export function parseCommandIntent(args: readonly string[]): ParseCommandIntentR
       return { errors: codeSearchErrors };
     }
 
-    return { intent: { kind: "code-search", query: codeSearchQuery, format, pages: codeSearchPages, limit: codeSearchLimit, useCache, cacheTtlSeconds, verbose, ignoreForks, defaultBranch, sort: codeSearchSort } };
+    return { intent: { kind: "code-search", query: codeSearchQuery, format, pages: codeSearchPages, limit: codeSearchLimit, useCache, cacheTtlSeconds, verbose, ignoreForks, ignoreOrganizations, defaultBranch, sort: codeSearchSort } };
   }
 
   const scanModeErrors = validateScanMode(seenScalarFlags, defaultBranch);
@@ -280,7 +286,7 @@ export function parseCommandIntent(args: readonly string[]): ParseCommandIntentR
     return { errors: ["Search intent is required."] };
   }
 
-  return { intent: { kind: "scan", searchIntent, inputArgs, format, minScore, maxContributors, maxRepos, useCache, cacheTtlSeconds, verbose, ignoreForks, configDir } };
+  return { intent: { kind: "scan", searchIntent, inputArgs, format, minScore, maxContributors, maxRepos, useCache, cacheTtlSeconds, verbose, ignoreForks, ignoreOrganizations, configDir } };
 }
 
 function parseFlagToken(arg: string): { flag: string; value: string | undefined; hasEquals: boolean } | undefined {
@@ -301,7 +307,7 @@ function isExclusiveFlag(flag: string): flag is ExclusiveFlag {
 }
 
 function isPresenceFlag(flag: string): flag is PresenceFlag {
-  return flag === "--no-cache" || flag === "--verbose" || flag === "--ignore-forks" || flag === "--default-branch";
+  return flag === "--no-cache" || flag === "--verbose" || flag === "--ignore-forks" || flag === "--ignore-organizations" || flag === "--default-branch";
 }
 
 function isValueFlag(flag: string): flag is ValueFlag {
@@ -353,11 +359,11 @@ function parseFormat(value: string, errors: string[]): OutputFormat | undefined 
 }
 
 function parseCodeSearchSort(value: string, errors: string[]): CodeSearchSort | undefined {
-  if (value === "pushed" || value === "file-size") {
+  if (value === "pushed" || value === "file-size" || value === "stars" || value === "owner-followers") {
     return value;
   }
 
-  errors.push("--sort must be one of: pushed, file-size");
+  errors.push("--sort must be one of: pushed, file-size, stars, owner-followers");
   return undefined;
 }
 

@@ -9,9 +9,11 @@ export interface GitHubCachePolicyOptions {
 
 const DEFAULT_TTL_SECONDS = 72 * 60 * 60;
 const DEFAULT_CACHE_PARTITION: GitHubCachePartition = { kind: "rest-public" };
-const USER_REPOS_PAYLOAD_SHAPE = "repository-list-v1";
+const OWNER_PROFILE_PAYLOAD_SHAPE = "owner-profile-v1";
+const REPOSITORY_PAYLOAD_SHAPE = "repository-v2";
+const USER_REPOS_PAYLOAD_SHAPE = "repository-list-v2";
 const REPO_CONTRIBUTORS_PAYLOAD_SHAPE = "contributor-list-v1";
-const CODE_SEARCH_PAYLOAD_SHAPE = "code-search-result-v1";
+const CODE_SEARCH_PAYLOAD_SHAPE = "code-search-result-v2";
 const DEFAULT_BRANCH_FILE_PAYLOAD_SHAPE = "default-branch-file-v1";
 const DEFAULT_BRANCH_FILE_METADATA_PAYLOAD_SHAPE = "default-branch-file-metadata-v1";
 
@@ -24,6 +26,14 @@ export class GitHubCachePolicy {
     this.cache = options.cache ?? new FileCache();
     this.cachePartition = options.cachePartition ?? DEFAULT_CACHE_PARTITION;
     this.ttlSeconds = options.ttlSeconds ?? DEFAULT_TTL_SECONDS;
+  }
+
+  async readOwnerProfile<T>(username: string, load: () => Promise<T>): Promise<T> {
+    return this.readThrough(ownerProfileCacheKey(username, this.cachePartition), load);
+  }
+
+  async readRepository<T>(owner: string, repo: string, load: () => Promise<T>): Promise<T> {
+    return this.readThrough(repositoryCacheKey(owner, repo, this.cachePartition), load);
   }
 
   async readUserRepos<T>(username: string, options: GitHubListOptions, load: () => Promise<readonly T[]>): Promise<readonly T[]> {
@@ -80,6 +90,14 @@ export function defaultCacheTtlSeconds(): number {
 
 export function userReposCacheKey(username: string, options: GitHubListOptions = {}, cachePartition: GitHubCachePartition = DEFAULT_CACHE_PARTITION): string {
   return stableCacheKey("user-repos", USER_REPOS_PAYLOAD_SHAPE, cachePartition, username, options);
+}
+
+export function ownerProfileCacheKey(username: string, cachePartition: GitHubCachePartition = DEFAULT_CACHE_PARTITION): string {
+  return stableCacheKey("owner-profile", OWNER_PROFILE_PAYLOAD_SHAPE, cachePartition, username, {});
+}
+
+export function repositoryCacheKey(owner: string, repo: string, cachePartition: GitHubCachePartition = DEFAULT_CACHE_PARTITION): string {
+  return stableCacheKey("repository", REPOSITORY_PAYLOAD_SHAPE, cachePartition, `${owner}/${repo}`, {});
 }
 
 export function repoContributorsCacheKey(owner: string, repo: string, options: GitHubListOptions = {}, cachePartition: GitHubCachePartition = DEFAULT_CACHE_PARTITION): string {

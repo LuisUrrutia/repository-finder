@@ -10,7 +10,7 @@ import {
 } from "../src/domain/types";
 
 type CandidateKeys = keyof SearchCandidate;
-type ExpectedCandidateKeys = (typeof SEARCH_CANDIDATE_FIELDS)[number];
+type ExpectedCandidateKeys = (typeof SEARCH_CANDIDATE_FIELDS)[number] | "ownerFollowers" | "ownerType";
 type AssertExactKeys = [CandidateKeys] extends [ExpectedCandidateKeys]
   ? ([ExpectedCandidateKeys] extends [CandidateKeys] ? true : never)
   : never;

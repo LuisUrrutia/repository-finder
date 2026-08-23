@@ -22,6 +22,7 @@ test("builds complete scan intent with defaults", () => {
     cacheTtlSeconds: 259200,
     verbose: false,
     ignoreForks: false,
+    ignoreOrganizations: false,
     configDir: undefined,
   });
 });
@@ -53,6 +54,7 @@ test("accepts skills search intent as scan command", () => {
     cacheTtlSeconds: 259200,
     verbose: false,
     ignoreForks: false,
+    ignoreOrganizations: false,
     configDir: undefined,
   });
 });
@@ -91,6 +93,7 @@ test("supports equals-form value flags and canonicalizes file inputs", () => {
     cacheTtlSeconds: 60,
     verbose: false,
     ignoreForks: false,
+    ignoreOrganizations: false,
     configDir: undefined,
   });
 });
@@ -110,6 +113,7 @@ test("allows repeated file inputs and repeated no-cache", () => {
     cacheTtlSeconds: 259200,
     verbose: false,
     ignoreForks: false,
+    ignoreOrganizations: false,
     configDir: undefined,
   });
 });
@@ -134,6 +138,17 @@ test("supports ignore-forks as a presence-only scan flag", () => {
   }
 });
 
+test("supports ignore-organizations in scan and code-search modes", () => {
+  expect(expectIntent(["dotfiles", "--ignore-organizations", "alice"])).toMatchObject({
+    kind: "scan",
+    ignoreOrganizations: true,
+  });
+  expect(expectIntent(["--code-search", "path:**/.claude/settings.json", "--ignore-organizations"])).toMatchObject({
+    kind: "code-search",
+    ignoreOrganizations: true,
+  });
+});
+
 test("builds code search intent from raw query with defaults and accepted output flags", () => {
   expect(expectIntent(["--code-search", "path:**/.claude/settings.json", "--format", "csv", "--verbose", "--ignore-forks", "--no-cache"])).toEqual({
     kind: "code-search",
@@ -145,6 +160,7 @@ test("builds code search intent from raw query with defaults and accepted output
     cacheTtlSeconds: 259200,
     verbose: true,
     ignoreForks: true,
+    ignoreOrganizations: false,
     defaultBranch: false,
     sort: "pushed",
   });
@@ -163,6 +179,7 @@ test("builds code search intent from GitHub code search URL and numeric controls
     cacheTtlSeconds: 60,
     verbose: false,
     ignoreForks: false,
+    ignoreOrganizations: false,
     defaultBranch: false,
     sort: "pushed",
   });
@@ -181,12 +198,13 @@ test("builds code search intent with default branch resolution enabled", () => {
     cacheTtlSeconds: 259200,
     verbose: false,
     ignoreForks: false,
+    ignoreOrganizations: false,
     defaultBranch: true,
     sort: "pushed",
   });
 });
 
-test("builds code search intent with file-size sorting", () => {
+test("builds code search intent with supported sorting criteria", () => {
   expect(expectIntent(["--code-search", "settings path:**/.claude/settings.json", "--sort", "file-size"])).toMatchObject({
     kind: "code-search",
     query: "settings path:**/.claude/settings.json",
@@ -196,11 +214,19 @@ test("builds code search intent with file-size sorting", () => {
     kind: "code-search",
     sort: "pushed",
   });
+  expect(expectIntent(["--code-search", "settings path:**/.claude/settings.json", "--sort", "stars"])).toMatchObject({
+    kind: "code-search",
+    sort: "stars",
+  });
+  expect(expectIntent(["--code-search", "settings path:**/.claude/settings.json", "--sort=owner-followers"])).toMatchObject({
+    kind: "code-search",
+    sort: "owner-followers",
+  });
 });
 
 test("rejects invalid code search sort values", () => {
-  expect(expectErrors(["--code-search", "settings path:**/.claude/settings.json", "--sort", "stars"])).toEqual([
-    "--sort must be one of: pushed, file-size",
+  expect(expectErrors(["--code-search", "settings path:**/.claude/settings.json", "--sort", "popularity"])).toEqual([
+    "--sort must be one of: pushed, file-size, stars, owner-followers",
   ]);
 });
 
@@ -259,13 +285,14 @@ test("rejects short flags, option terminator, and unknown long flags", () => {
 });
 
 test("rejects equals values for presence-only flags while keeping following tokens as inputs", () => {
-  expect(expectErrors(["--help=true", "--version=false", "--clear-cache=1", "--no-cache=false", "--verbose=false", "--ignore-forks=false", "--default-branch=true"])).toEqual([
+  expect(expectErrors(["--help=true", "--version=false", "--clear-cache=1", "--no-cache=false", "--verbose=false", "--ignore-forks=false", "--ignore-organizations=false", "--default-branch=true"])).toEqual([
     "--help does not take a value.",
     "--version does not take a value.",
     "--clear-cache does not take a value.",
     "--no-cache does not take a value.",
     "--verbose does not take a value.",
     "--ignore-forks does not take a value.",
+    "--ignore-organizations does not take a value.",
     "--default-branch does not take a value.",
   ]);
 

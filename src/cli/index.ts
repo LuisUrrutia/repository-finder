@@ -63,11 +63,12 @@ export function formatUsage(): string {
     "  --max-contributors <n>     Maximum human contributors per repository, 1 or greater (default: 50)",
     "  --max-repos <n>            Maximum repositories scanned per user, 1 or greater (default: unlimited)",
     "  --ignore-forks             Omit fork repositories from output",
+    "  --ignore-organizations     Omit repositories owned by GitHub organizations",
     "  --verbose                 Include matched signals and source provenance in output",
     "  --code-search <query|url>  Search GitHub code results instead of scanning metadata inputs",
     "  --code-search-pages <n>    GitHub code-search pages to scan, 1 or greater (default: 1)",
     "  --code-search-limit <n>    Maximum code-search result items to scan, 1 or greater",
-    "  --sort <pushed|file-size>  Sort code-search output by latest push or matched file size (default: pushed)",
+    "  --sort <criterion>        Sort code-search by pushed, file-size, stars, or owner-followers (default: pushed)",
     "  --default-branch          Resolve code-search file matches against each repo's default branch",
     "  --no-cache                 Disable persistent GitHub API response cache",
     "  --cache-ttl <seconds>      Cache TTL in finite seconds, 0 or greater (default: 259200)",
@@ -133,7 +134,11 @@ export async function runCli(args: string[], writers: Partial<CliWriters> = {}, 
         maxContributors: intent.maxContributors,
         maxRepos: intent.maxRepos,
       });
-      const candidates = selectFinalCandidates(result.candidates, { minScore: intent.minScore, ignoreForks: intent.ignoreForks });
+      const candidates = selectFinalCandidates(result.candidates, {
+        minScore: intent.minScore,
+        ignoreForks: intent.ignoreForks,
+        ignoreOrganizations: intent.ignoreOrganizations,
+      });
 
       writeOutput(resolvedWriters, resolvedDependencies.formatOutput(candidates, intent.format, { verbose: intent.verbose }));
       writeWarnings(resolvedWriters, result.warnings);
@@ -153,9 +158,18 @@ export async function runCli(args: string[], writers: Partial<CliWriters> = {}, 
 
       writeWarnings(resolvedWriters, runtime.warnings);
       const result = await resolvedDependencies.scanCodeSearch(intent.query, runtime.client, { pages: intent.pages, limit: intent.limit, defaultBranch: intent.defaultBranch, sort: intent.sort });
-      const candidates = selectFinalCandidates(result.candidates, { minScore: 0, ignoreForks: intent.ignoreForks, preserveOrder: intent.sort === "file-size" });
+      const candidates = selectFinalCandidates(result.candidates, {
+        minScore: 0,
+        ignoreForks: intent.ignoreForks,
+        ignoreOrganizations: intent.ignoreOrganizations,
+        preserveOrder: intent.sort !== "pushed",
+      });
 
-      writeOutput(resolvedWriters, resolvedDependencies.formatOutput(candidates, intent.format, { verbose: intent.verbose, includeMatchedFiles: true }));
+      writeOutput(resolvedWriters, resolvedDependencies.formatOutput(candidates, intent.format, {
+        verbose: intent.verbose,
+        includeMatchedFiles: true,
+        includeOwnerFollowers: intent.sort === "owner-followers",
+      }));
       writeWarnings(resolvedWriters, result.warnings);
 
       return result.exitCode;

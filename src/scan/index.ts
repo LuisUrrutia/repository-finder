@@ -75,7 +75,75 @@ export async function scanCodeSearch(query: string, client: GitHubClient, option
   }
 
   const resolvedMatches = await resolveMatchesForOptions(matches, client, query, outcomePolicy, { defaultBranch: options.defaultBranch === true, sort });
-  return outcomePolicy.buildResult(buildCodeSearchCandidates(resolvedMatches, query, sort));
+  const enrichedMatches = sort === "stars" || sort === "owner-followers"
+    ? await loadRepositoryMetadata(resolvedMatches, client, query, outcomePolicy)
+    : resolvedMatches;
+  const ownerFollowers = sort === "owner-followers"
+    ? await loadOwnerFollowers(enrichedMatches, client, query, outcomePolicy)
+    : undefined;
+  return outcomePolicy.buildResult(buildCodeSearchCandidates(enrichedMatches, query, sort, ownerFollowers));
+}
+
+async function loadRepositoryMetadata(
+  matches: readonly CodeSearchMatch[],
+  client: GitHubClient,
+  query: string,
+  outcomePolicy: ReturnType<typeof createScanOutcomePolicy>,
+): Promise<CodeSearchMatch[]> {
+  const metadataByRepo = new Map<string, RepoMetadata>();
+
+  for (const match of matches) {
+    const { repository } = match;
+    if (metadataByRepo.has(repository.fullName)) {
+      continue;
+    }
+
+    try {
+      metadataByRepo.set(repository.fullName, await client.getRepository(repository.owner, repository.name));
+    } catch (error) {
+      const decision = outcomePolicy.recordFailure({ error, context: { input: query, repository: repository.fullName } });
+      if (decision === "stop") {
+        break;
+      }
+    }
+  }
+
+  return matches.map((match) => {
+    const repository = metadataByRepo.get(match.repository.fullName);
+    return repository === undefined
+      ? match
+      : {
+        ...match,
+        repository: snapshotRepo({
+          ...repository,
+          ownerType: repository.ownerType ?? match.repository.ownerType,
+        }),
+      };
+  });
+}
+
+async function loadOwnerFollowers(
+  matches: readonly CodeSearchMatch[],
+  client: GitHubClient,
+  query: string,
+  outcomePolicy: ReturnType<typeof createScanOutcomePolicy>,
+): Promise<ReadonlyMap<string, number>> {
+  const followersByOwner = new Map<string, number>();
+  const owners = new Set(newestMatchesBySha(matches).map((match) => match.repository.owner));
+
+  for (const owner of owners) {
+    try {
+      const profile = await client.getOwnerProfile(owner);
+      followersByOwner.set(owner, profile.followers);
+    } catch (error) {
+      const decision = outcomePolicy.recordFailure({ error, context: { input: query } });
+      if (decision === "stop") {
+        break;
+      }
+    }
+  }
+
+  return followersByOwner;
 }
 
 async function resolveMatchesForOptions(
@@ -222,20 +290,16 @@ function matchesQueryPlan(match: CodeSearchMatch, queryPlan: CodeSearchQueryPlan
   return queryPlan.pathSuffixes.every((suffix) => match.path === suffix || match.path.endsWith(`/${suffix}`));
 }
 
-function buildCodeSearchCandidates(matches: readonly CodeSearchMatch[], query: string, sort: CodeSearchSort): SearchCandidate[] {
-  const newestBySha = new Map<string, CodeSearchMatch>();
-
-  for (const match of matches) {
-    const existing = newestBySha.get(match.sha);
-    if (existing === undefined || compareMatchFreshness(match, existing) < 0) {
-      newestBySha.set(match.sha, match);
-    }
-  }
-
+function buildCodeSearchCandidates(
+  matches: readonly CodeSearchMatch[],
+  query: string,
+  sort: CodeSearchSort,
+  ownerFollowers?: ReadonlyMap<string, number>,
+): SearchCandidate[] {
   const drafts = new Map<string, CodeSearchCandidateDraft>();
   let firstSeen = 0;
 
-  for (const match of newestBySha.values()) {
+  for (const match of newestMatchesBySha(matches)) {
     const existing = drafts.get(match.repository.fullName);
     const file = codeSearchFile(match);
     const signal = codeSearchSignal(match);
@@ -260,14 +324,32 @@ function buildCodeSearchCandidates(matches: readonly CodeSearchMatch[], query: s
   }
 
   return [...drafts.values()]
-    .sort((left, right) => compareDrafts(left, right, sort))
-    .map((draft) => codeSearchCandidate(draft, query));
+    .sort((left, right) => compareDrafts(left, right, sort, ownerFollowers))
+    .map((draft) => codeSearchCandidate(
+      draft,
+      query,
+      ownerFollowers === undefined ? undefined : (ownerFollowers.get(draft.repo.owner) ?? null),
+    ));
 }
 
-function codeSearchCandidate(draft: CodeSearchCandidateDraft, query: string): SearchCandidate {
-  return {
+function newestMatchesBySha(matches: readonly CodeSearchMatch[]): CodeSearchMatch[] {
+  const newestBySha = new Map<string, CodeSearchMatch>();
+
+  for (const match of matches) {
+    const existing = newestBySha.get(match.sha);
+    if (existing === undefined || compareMatchFreshness(match, existing) < 0) {
+      newestBySha.set(match.sha, match);
+    }
+  }
+
+  return [...newestBySha.values()];
+}
+
+function codeSearchCandidate(draft: CodeSearchCandidateDraft, query: string, ownerFollowers?: number | null): SearchCandidate {
+  const candidate: SearchCandidate = {
     url: draft.repo.url,
     owner: draft.repo.owner,
+    ownerType: draft.repo.ownerType,
     name: draft.repo.name,
     fullName: draft.repo.fullName,
     description: draft.repo.description,
@@ -285,6 +367,12 @@ function codeSearchCandidate(draft: CodeSearchCandidateDraft, query: string): Se
     sourceUser: [draft.repo.owner],
     sourceInput: [query],
   };
+
+  if (ownerFollowers !== undefined) {
+    candidate.ownerFollowers = ownerFollowers;
+  }
+
+  return candidate;
 }
 
 function codeSearchFile(match: CodeSearchMatch): MatchedFile {
@@ -309,11 +397,30 @@ function codeSearchSignal(match: CodeSearchMatch): MatchedSignal {
   };
 }
 
-function compareDrafts(left: CodeSearchCandidateDraft, right: CodeSearchCandidateDraft, sort: CodeSearchSort): number {
+function compareDrafts(
+  left: CodeSearchCandidateDraft,
+  right: CodeSearchCandidateDraft,
+  sort: CodeSearchSort,
+  ownerFollowers?: ReadonlyMap<string, number>,
+): number {
   if (sort === "file-size") {
     const sizeComparison = largestFileSize(right) - largestFileSize(left);
     if (sizeComparison !== 0) {
       return sizeComparison;
+    }
+  }
+
+  if (sort === "stars") {
+    const starsComparison = right.repo.stars - left.repo.stars;
+    if (starsComparison !== 0) {
+      return starsComparison;
+    }
+  }
+
+  if (sort === "owner-followers") {
+    const followersComparison = (ownerFollowers?.get(right.repo.owner) ?? -1) - (ownerFollowers?.get(left.repo.owner) ?? -1);
+    if (followersComparison !== 0) {
+      return followersComparison;
     }
   }
 

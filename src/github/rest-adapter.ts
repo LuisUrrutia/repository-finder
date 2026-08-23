@@ -1,6 +1,6 @@
-import type { CodeSearchResult, Contributor, RateLimitInfo, RepoMetadata } from "../domain/types";
+import type { CodeSearchResult, Contributor, GitHubOwnerProfile, RateLimitInfo, RepoMetadata } from "../domain/types";
 import { GitHubClientError, type GitHubClient, type GitHubCodeSearchOptions, type GitHubFileMetadata, type GitHubListOptions, type GitHubSizedFileMetadata } from "./client";
-import { mapGitHubCodeSearchResult, mapGitHubContributor, mapGitHubRepo } from "./response-mapping";
+import { mapGitHubCodeSearchResult, mapGitHubContributor, mapGitHubOwnerProfile, mapGitHubRepo } from "./response-mapping";
 
 export type GitHubFetch = (input: string, init: { headers: Record<string, string>; method?: string }) => Promise<Response>;
 
@@ -12,6 +12,7 @@ export interface RestGitHubClientOptions {
 
 type GitHubRepoResponse = Parameters<typeof mapGitHubRepo>[0];
 type GitHubContributorResponse = Parameters<typeof mapGitHubContributor>[0];
+type GitHubOwnerProfileResponse = Parameters<typeof mapGitHubOwnerProfile>[0];
 type GitHubCodeSearchResponse = Parameters<typeof mapGitHubCodeSearchResult>[0];
 
 interface GitHubContentsFileResponse {
@@ -29,6 +30,26 @@ export class RestGitHubClient implements GitHubClient {
     this.fetchImpl = options.fetch ?? globalThis.fetch.bind(globalThis);
     this.token = options.token;
     this.baseUrl = options.baseUrl ?? "https://api.github.com";
+  }
+
+  async getOwnerProfile(username: string): Promise<GitHubOwnerProfile> {
+    const path = `/users/${encodeSafeSegment(username, "/users")}`;
+    const response = await this.fetchImpl(`${this.baseUrl}${path}`, { headers: this.headers() });
+    await assertOk(response, path);
+    const body = (await response.json()) as unknown;
+    return mapGitHubOwnerProfile(assertOwnerProfileResponse(body, path));
+  }
+
+  async getRepository(owner: string, repo: string): Promise<RepoMetadata> {
+    const ownerPath = `/repos/${encodeSafeSegment(owner, "/repos")}`;
+    const path = `${ownerPath}/${encodeSafeSegment(repo, ownerPath)}`;
+    const response = await this.fetchImpl(`${this.baseUrl}${path}`, { headers: this.headers() });
+    await assertOk(response, path);
+    const body = (await response.json()) as unknown;
+    if (!isObject(body)) {
+      throw new GitHubClientError({ kind: "partial", endpoint: path, message: `GitHub REST returned a non-object response for ${path}` });
+    }
+    return mapGitHubRepo(body as unknown as GitHubRepoResponse);
   }
 
   async listUserRepos(username: string, options: GitHubListOptions = {}): Promise<readonly RepoMetadata[]> {
@@ -197,6 +218,19 @@ function assertCodeSearchResponse(value: Record<string, unknown>, endpoint: stri
   }
 
   return value;
+}
+
+function assertOwnerProfileResponse(value: unknown, endpoint: string): GitHubOwnerProfileResponse {
+  if (!isObject(value)
+    || typeof value.login !== "string"
+    || value.login.length === 0
+    || typeof value.followers !== "number"
+    || !Number.isInteger(value.followers)
+    || value.followers < 0) {
+    throw new GitHubClientError({ kind: "partial", endpoint, message: `GitHub REST returned an invalid owner profile response for ${endpoint}` });
+  }
+
+  return value as unknown as GitHubOwnerProfileResponse;
 }
 
 function isCodeSearchResponse(value: unknown): value is GitHubCodeSearchResponse {

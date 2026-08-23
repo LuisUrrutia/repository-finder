@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { expect, test } from "bun:test";
 
 import { FileCache, safeCacheKey } from "../src/cache/file-cache";
-import { CachedGitHubClient, codeSearchCacheKey, defaultBranchFileCacheKey, defaultBranchFileMetadataCacheKey, defaultCacheTtlSeconds, repoContributorsCacheKey, userReposCacheKey } from "../src/github/cached-client";
+import { CachedGitHubClient, codeSearchCacheKey, defaultBranchFileCacheKey, defaultBranchFileMetadataCacheKey, defaultCacheTtlSeconds, ownerProfileCacheKey, repoContributorsCacheKey, repositoryCacheKey, userReposCacheKey } from "../src/github/cached-client";
 import type { GitHubCachePartition } from "../src/github/client";
 import { FakeGitHubClient } from "./fakes/fake-github-client";
 
@@ -38,7 +38,25 @@ test("cache keys separate user repositories from repository contributors and sta
 test("user repository cache keys include repository-list payload-shape identity", () => {
   const key = userReposCacheKey("alice", { perPage: 100 });
 
-  expect(key).toContain("repository-list-v1");
+  expect(key).toContain("repository-list-v2");
+});
+
+test("owner profile cache keys include payload shape, login, and client partition", () => {
+  const ghKey = ownerProfileCacheKey("alice", { kind: "gh" });
+  const restKey = ownerProfileCacheKey("alice", { kind: "rest-token", credentialIdentity: "GH_TOKEN:sha256:test" });
+
+  expect(ghKey).toContain("owner-profile:owner-profile-v1:gh:alice");
+  expect(restKey).not.toBe(ghKey);
+  expect(safeCacheKey(ghKey)).toMatch(/^[a-f0-9]+$/);
+});
+
+test("repository cache keys include payload shape, full name, and client partition", () => {
+  const ghKey = repositoryCacheKey("alice", "dotfiles", { kind: "gh" });
+  const restKey = repositoryCacheKey("alice", "dotfiles", { kind: "rest-token", credentialIdentity: "GH_TOKEN:sha256:test" });
+
+  expect(ghKey).toContain("repository:repository-v2:gh:alice/dotfiles");
+  expect(restKey).not.toBe(ghKey);
+  expect(safeCacheKey(ghKey)).toMatch(/^[a-f0-9]+$/);
 });
 
 test("repository contributor cache keys include contributor-list payload-shape identity", () => {
@@ -51,10 +69,10 @@ test("GitHub cache payload families use distinct version identity for similar ta
   const userKey = userReposCacheKey("owner/repo", { perPage: 100 });
   const contributorsKey = repoContributorsCacheKey("owner", "repo", { perPage: 100 });
 
-  expect(userKey).toContain("user-repos:repository-list-v1:");
+  expect(userKey).toContain("user-repos:repository-list-v2:");
   expect(contributorsKey).toContain("repo-contributors:contributor-list-v1:");
   expect(userKey.includes("contributor-list-v1")).toBe(false);
-  expect(contributorsKey.includes("repository-list-v1")).toBe(false);
+  expect(contributorsKey.includes("repository-list-v2")).toBe(false);
   expect(userKey).not.toBe(contributorsKey);
 });
 
@@ -64,7 +82,7 @@ test("code search cache keys include distinct payload shape, query, page, per-pa
   const secondPage = codeSearchCacheKey(query, { perPage: 100, page: 2 }, { kind: "gh" });
   const restPage = codeSearchCacheKey(query, { perPage: 100, page: 1 }, { kind: "rest-token", credentialIdentity: "GH_TOKEN:sha256:test" });
 
-  expect(firstPage).toContain("code-search:code-search-result-v1:gh:");
+  expect(firstPage).toContain("code-search:code-search-result-v2:gh:");
   expect(firstPage).toContain(query);
   expect(firstPage).toContain("perPage=100:page=1");
   expect(secondPage).not.toBe(firstPage);
@@ -121,6 +139,40 @@ test("CachedGitHubClient serves fresh user repo cache hits without touching the 
   const secondRepos = await secondClient.listUserRepos("alice", { perPage: 100 });
 
   expect(secondRepos.map((repo) => repo.fullName)).toEqual(firstRepos.map((repo) => repo.fullName));
+  expect(secondInner.callOrder).toEqual([]);
+});
+
+test("CachedGitHubClient serves fresh owner profile cache hits without touching the inner client", async () => {
+  const baseDir = await tempCacheDir();
+  const cache = new FileCache({ baseDir, now: () => 1_000 });
+  const firstInner = new FakeGitHubClient();
+  const firstClient = new CachedGitHubClient(firstInner, { cache, ttlSeconds: 60 });
+
+  const first = await firstClient.getOwnerProfile("alice");
+  const secondInner = new FakeGitHubClient();
+  const secondClient = new CachedGitHubClient(secondInner, { cache, ttlSeconds: 60 });
+  const second = await secondClient.getOwnerProfile("alice");
+
+  expect(first).toEqual({ login: "alice", followers: 12 });
+  expect(second).toEqual(first);
+  expect(firstInner.callOrder).toEqual(["getOwnerProfile:alice"]);
+  expect(secondInner.callOrder).toEqual([]);
+});
+
+test("CachedGitHubClient serves fresh complete repository cache hits without touching the inner client", async () => {
+  const baseDir = await tempCacheDir();
+  const cache = new FileCache({ baseDir, now: () => 1_000 });
+  const firstInner = new FakeGitHubClient();
+  const firstClient = new CachedGitHubClient(firstInner, { cache, ttlSeconds: 60 });
+
+  const first = await firstClient.getRepository("alice", "dotfiles");
+  const secondInner = new FakeGitHubClient();
+  const secondClient = new CachedGitHubClient(secondInner, { cache, ttlSeconds: 60 });
+  const second = await secondClient.getRepository("alice", "dotfiles");
+
+  expect(first.stars).toBe(42);
+  expect(second).toEqual(first);
+  expect(firstInner.callOrder).toEqual(["getRepository:alice/dotfiles"]);
   expect(secondInner.callOrder).toEqual([]);
 });
 

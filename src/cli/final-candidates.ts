@@ -3,6 +3,7 @@ import type { SearchCandidate } from "../domain/types";
 export interface FinalCandidateSelectionOptions {
   minScore: number;
   ignoreForks: boolean;
+  ignoreOrganizations: boolean;
   preserveOrder?: boolean;
 }
 
@@ -12,7 +13,8 @@ export function selectFinalCandidates(
 ): SearchCandidate[] {
   const filtered = [...candidates]
     .filter((candidate) => candidate.score >= options.minScore)
-    .filter((candidate) => !options.ignoreForks || !candidate.isFork);
+    .filter((candidate) => !options.ignoreForks || !candidate.isFork)
+    .filter((candidate) => !options.ignoreOrganizations || candidate.ownerType !== "Organization");
 
   return options.preserveOrder === true ? filtered : filtered.sort(compareFinalCandidates);
 }

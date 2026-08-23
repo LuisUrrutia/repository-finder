@@ -166,6 +166,28 @@ test("output schema can include matched file links without full verbose output",
   );
 });
 
+test("output schema includes owner followers only when requested", () => {
+  const candidateWithFollowers: SearchCandidate = { ...candidate, ownerFollowers: 120 };
+  const projected = projectOutputCandidate(candidateWithFollowers, { includeOwnerFollowers: true });
+
+  expect(Object.keys(projected)).toEqual([
+    "url",
+    "fullName",
+    "description",
+    "stars",
+    "ownerFollowers",
+    "forks",
+    "language",
+    "isFork",
+    "isArchived",
+    "updatedAt",
+    "pushedAt",
+    "score",
+  ]);
+  expect(projected.ownerFollowers).toBe(120);
+  expect(serializeOutputCsvRow(candidateWithFollowers, { includeOwnerFollowers: true })).toContain(",42,120,7,");
+});
+
 test("output schema includes matched file size only when present", () => {
   const candidateWithSize: SearchCandidate = {
     ...candidate,

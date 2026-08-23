@@ -52,6 +52,9 @@ Search GitHub code directly when you know the file path or content query you wan
 
 ```sh
 bun run octosift -- --code-search 'settings path:**/.claude/settings.json'
+bun run octosift -- --code-search 'settings path:**/.claude/settings.json' --sort stars
+bun run octosift -- --code-search 'settings path:**/.claude/settings.json' --sort owner-followers
+bun run octosift -- --code-search 'settings path:**/.claude/settings.json' --ignore-organizations
 ```
 
 Use a repository as a contributor seed. Octosift lists the repository's human contributors, skips bots, then scans each contributor's repositories one hop deep:
@@ -182,6 +185,7 @@ bun run octosift -- skills LuisUrrutia --min-score 5
 - `--max-contributors <number>` limits human contributors scanned per repository. The default is `50`.
 - `--max-repos <number>` limits repositories scanned per user. The default is unlimited.
 - `--ignore-forks` omits fork repositories from final output. Forks are included by default.
+- `--ignore-organizations` omits repositories whose GitHub owner type is `Organization`. It works in metadata scans and code-search mode.
 - `--verbose` includes `owner`, `name`, `topics`, `matchedFiles`, `matchedSignals`, `sourceUser`, and `sourceInput` in JSON and CSV output.
 
 Code-search controls:
@@ -190,6 +194,9 @@ Code-search controls:
 bun run octosift -- --code-search 'settings path:**/.claude/settings.json' --code-search-pages 3
 bun run octosift -- --code-search 'settings path:**/.claude/settings.json' --default-branch
 bun run octosift -- --code-search 'settings path:**/.claude/settings.json' --sort file-size
+bun run octosift -- --code-search 'settings path:**/.claude/settings.json' --sort stars
+bun run octosift -- --code-search 'settings path:**/.claude/settings.json' --sort owner-followers
+bun run octosift -- --code-search 'settings path:**/.claude/settings.json' --ignore-organizations
 bun run octosift -- --code-search 'settings path:**/.claude/settings.json' --code-search-limit 50
 bun run octosift -- --code-search 'settings path:**/.claude/settings.json is:fork' --ignore-forks
 bun run octosift -- --code-search 'https://github.com/search?q=settings+path%3A**%2F.claude%2Fsettings.json&type=code'
@@ -198,13 +205,15 @@ bun run octosift -- --code-search 'https://github.com/search?q=settings+path%3A*
 - `--code-search <query-or-github-code-search-url>` scans GitHub code search results and emits repository-centric candidates using the existing JSON/CSV schema.
 - `--code-search-pages <n>` scans sequential result pages. The default is `1`; each page requests up to 100 code results.
 - `--code-search-limit <n>` stops after that many code result items before repository dedupe.
-- `--sort pushed|file-size` sorts code-search output by latest repository push or largest matched file byte size. The default is `pushed`. `file-size` uses matched file size, not repository `size`.
+- `--sort pushed|file-size|stars|owner-followers` sorts code-search output by latest repository push, largest matched file byte size, repository stars, or repository-owner followers. The default is `pushed`. `file-size` uses matched file size, not repository `size`.
 - `--default-branch` resolves each retained code-search file against the repository's current default branch. If the file no longer exists there, that match is excluded.
-- `--format`, `--verbose`, `--ignore-forks`, `--no-cache`, and `--cache-ttl` work in code-search mode.
+- `--format`, `--verbose`, `--ignore-forks`, `--ignore-organizations`, `--no-cache`, and `--cache-ttl` work in code-search mode.
 - `--min-score`, `--max-contributors`, `--max-repos`, `--file`, scan positionals, and `--config-dir` are scan-only and are rejected with `--code-search`.
 - `is:fork` is accepted as the GitHub web code-search qualifier. Octosift translates it for the REST API; `--ignore-forks` remains a final output filter.
-- Code-search candidates always have `score: 0`, so final output is ordered by `pushedAt` descending.
+- Code-search candidates always have `score: 0`. They are ordered by the selected `--sort` criterion and use `pushedAt` descending as the first tie-breaker.
 - Code-search output includes `matchedFiles` by default so each repository candidate shows the matched file `path`, GitHub file `url`, and blob `sha`.
+- `--sort stars` performs one cached GitHub repository-metadata request per unique retained repository because GitHub code search returns only partial repository objects.
+- `--sort owner-followers` adds `ownerFollowers` to JSON/CSV output and performs one cached GitHub user-profile request per unique retained owner. Like `--sort stars`, it also loads complete cached repository metadata so the standard `stars` field stays accurate. The follower value is `null` (an empty CSV cell) if that profile request fails. GitHub users do not have a direct “stars received” metric; stars belong to repositories.
 - With `--default-branch`, `matchedFiles.url` uses `/blob/HEAD/`, `matchedFiles.sha` is the current default-branch blob SHA, and identical current file contents are deduped by that SHA.
 - `--default-branch` adds one GitHub contents `HEAD` request per retained code-search match; it verifies existence and SHA without raw content fetching.
 - `--sort file-size` adds one GitHub contents metadata `GET` request per retained code-search match; Octosift keeps only `path`, `sha`, and `size` from that response and does not store or expose raw content.
@@ -218,7 +227,7 @@ bun run octosift -- dotfiles LuisUrrutia --cache-ttl 60
 bun run octosift -- --clear-cache
 ```
 
-GitHub API responses are stored in a persistent cache at `~/.local/share/octosift/`. The default cache TTL is 72 hours, or 259200 seconds. The cache covers user repository responses, repository contributor responses, and code-search pages, but it does not cache final filtered CLI output.
+GitHub API responses are stored in a persistent cache at `~/.local/share/octosift/`. The default cache TTL is 72 hours, or 259200 seconds. The cache covers owner profiles, individual repository metadata, user repository responses, repository contributor responses, and code-search pages, but it does not cache final filtered CLI output.
 
 Use `--no-cache` to bypass cache reads and writes. Use `--cache-ttl <seconds>` to set a finite integer TTL, where `0` refreshes on every run. Use `--clear-cache` to delete the cache directory and exit without scanning. Use `--config-dir <dir>` to load TOML search intent definitions from that directory instead of the default `./config` directory.
 
@@ -382,7 +391,7 @@ Exit codes:
 
 ## v1.1 Limits
 
-Octosift v1.1 metadata scans are intentionally metadata-only. They do not inspect README files, repository content, file trees, branches, dotfile paths, or other repository internals. The separate `--code-search` mode inspects GitHub code-search result metadata only: file path, blob SHA, and embedded repository metadata.
+Octosift v1.1 metadata scans are intentionally metadata-only. They do not inspect README files, repository content, file trees, branches, dotfile paths, or other repository internals. The separate `--code-search` mode inspects GitHub code-search result metadata only: file path, blob SHA, embedded repository metadata, and—only for `--sort owner-followers`—the retained owners' public profile metrics.
 
 It also does not use GraphQL, cache servers, a TUI, interactive prompts, repository cloning, raw content fetching, or recursive contributor expansion beyond repository to contributors to contributor repositories.
 

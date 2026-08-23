@@ -1,4 +1,4 @@
-import type { CodeSearchMatch, Contributor, RepoMetadata } from "../../src/domain/types";
+import type { CodeSearchMatch, Contributor, GitHubOwnerProfile, RepoMetadata } from "../../src/domain/types";
 import type { GitHubFileMetadata, GitHubSizedFileMetadata } from "../../src/github/client";
 
 export interface GitHubUserFixture {
@@ -6,22 +6,28 @@ export interface GitHubUserFixture {
   name: string;
   url: string;
   isBot: boolean;
+  followers: number;
 }
 
 export const GITHUB_FIXTURE_USERS: readonly GitHubUserFixture[] = [
-  { login: "alice", name: "Alice Carter", url: "https://github.com/alice", isBot: false },
-  { login: "bob", name: "Bob Nguyen", url: "https://github.com/bob", isBot: false },
-  { login: "charlie", name: "Charlie Rivera", url: "https://github.com/charlie", isBot: false },
-  { login: "dependabot[bot]", name: "Dependabot", url: "https://github.com/apps/dependabot", isBot: true },
-  { login: "renovate[bot]", name: "Renovate", url: "https://github.com/apps/renovate", isBot: true },
-  { login: "github-actions[bot]", name: "GitHub Actions", url: "https://github.com/apps/github-actions", isBot: true },
-  { login: "claude[bot]", name: "Claude", url: "https://github.com/apps/claude", isBot: true },
-  { login: "copilot[bot]", name: "Copilot", url: "https://github.com/apps/copilot", isBot: true },
+  { login: "alice", name: "Alice Carter", url: "https://github.com/alice", isBot: false, followers: 12 },
+  { login: "bob", name: "Bob Nguyen", url: "https://github.com/bob", isBot: false, followers: 120 },
+  { login: "charlie", name: "Charlie Rivera", url: "https://github.com/charlie", isBot: false, followers: 60 },
+  { login: "dependabot[bot]", name: "Dependabot", url: "https://github.com/apps/dependabot", isBot: true, followers: 0 },
+  { login: "renovate[bot]", name: "Renovate", url: "https://github.com/apps/renovate", isBot: true, followers: 0 },
+  { login: "github-actions[bot]", name: "GitHub Actions", url: "https://github.com/apps/github-actions", isBot: true, followers: 0 },
+  { login: "claude[bot]", name: "Claude", url: "https://github.com/apps/claude", isBot: true, followers: 0 },
+  { login: "copilot[bot]", name: "Copilot", url: "https://github.com/apps/copilot", isBot: true, followers: 0 },
 ];
+
+export const GITHUB_FIXTURE_OWNER_PROFILES: Readonly<Record<string, GitHubOwnerProfile>> = Object.fromEntries(
+  GITHUB_FIXTURE_USERS.map((user) => [user.login, { login: user.login, followers: user.followers }]),
+);
 
 export const GITHUB_FIXTURE_REPOS: readonly RepoMetadata[] = [
   {
     owner: "alice",
+    ownerType: "User",
     name: "dotfiles",
     fullName: "alice/dotfiles",
     url: "https://github.com/alice/dotfiles",
@@ -38,6 +44,7 @@ export const GITHUB_FIXTURE_REPOS: readonly RepoMetadata[] = [
   },
   {
     owner: "alice",
+    ownerType: "User",
     name: "terminal-setup",
     fullName: "alice/terminal-setup",
     url: "https://github.com/alice/terminal-setup",
@@ -54,6 +61,7 @@ export const GITHUB_FIXTURE_REPOS: readonly RepoMetadata[] = [
   },
   {
     owner: "alice",
+    ownerType: "Organization",
     name: "shared-dotfiles",
     fullName: "shared/shared-dotfiles",
     url: "https://github.com/shared/shared-dotfiles",
@@ -70,12 +78,13 @@ export const GITHUB_FIXTURE_REPOS: readonly RepoMetadata[] = [
   },
   {
     owner: "bob",
+    ownerType: "User",
     name: "config",
     fullName: "bob/config",
     url: "https://github.com/bob/config",
     description: "Forked config repo",
     topics: ["config", "dotfiles"],
-    stars: 9,
+    stars: 90,
     forks: 2,
     size: 32,
     language: "TypeScript",
@@ -86,6 +95,7 @@ export const GITHUB_FIXTURE_REPOS: readonly RepoMetadata[] = [
   },
   {
     owner: "bob",
+    ownerType: "User",
     name: "old-dotfiles",
     fullName: "bob/old-dotfiles",
     url: "https://github.com/bob/old-dotfiles",
@@ -102,6 +112,7 @@ export const GITHUB_FIXTURE_REPOS: readonly RepoMetadata[] = [
   },
   {
     owner: "bob",
+    ownerType: "Organization",
     name: "shared-dotfiles",
     fullName: "shared/shared-dotfiles",
     url: "https://github.com/shared/shared-dotfiles",
@@ -118,6 +129,7 @@ export const GITHUB_FIXTURE_REPOS: readonly RepoMetadata[] = [
   },
   {
     owner: "charlie",
+    ownerType: "User",
     name: "workstation",
     fullName: "charlie/workstation",
     url: "https://github.com/charlie/workstation",
@@ -178,6 +190,9 @@ const CLAUDE_SETTINGS_CODE_SEARCH_FIXTURE: Record<number, readonly CodeSearchMat
 export const GITHUB_FIXTURE_CODE_SEARCH: Record<string, Record<number, readonly CodeSearchMatch[]>> = {
   "filename:settings.json path:.claude": CLAUDE_SETTINGS_CODE_SEARCH_FIXTURE,
   "settings filename:settings.json path:.claude": CLAUDE_SETTINGS_CODE_SEARCH_FIXTURE,
+  "org-filter": {
+    1: [codeSearchMatch({ ...GITHUB_FIXTURE_REPOS[2], owner: "shared" }, ".claude/CLAUDE.md", "sha-org-claude")],
+  },
 };
 
 export const GITHUB_FIXTURE_DEFAULT_BRANCH_FILES: Record<string, GitHubFileMetadata> = {

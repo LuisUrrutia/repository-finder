@@ -68,6 +68,7 @@ function buildSearchCandidate(candidateRepo: CandidateRepo, scorer: SearchIntent
   return {
     url: repo.url,
     owner: repo.owner,
+    ownerType: repo.ownerType,
     name: repo.name,
     fullName: repo.fullName,
     description: repo.description,

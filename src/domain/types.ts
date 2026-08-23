@@ -2,7 +2,7 @@ export type InputKind = "user" | "repository" | "url" | "file";
 
 export type SearchIntent = string;
 
-export type CodeSearchSort = "pushed" | "file-size";
+export type CodeSearchSort = "pushed" | "file-size" | "stars" | "owner-followers";
 
 export interface UserRef {
   kind: "user";
@@ -34,6 +34,7 @@ export type NormalizedInput = UserRef | RepositoryRef | UrlInput | FileInput;
 
 export interface RepoMetadata {
   owner: string;
+  ownerType?: "User" | "Organization";
   name: string;
   fullName: string;
   url: string;
@@ -47,6 +48,11 @@ export interface RepoMetadata {
   isArchived: boolean;
   updatedAt: string | null;
   pushedAt: string | null;
+}
+
+export interface GitHubOwnerProfile {
+  login: string;
+  followers: number;
 }
 
 export interface Contributor {
@@ -88,11 +94,13 @@ export interface MatchedFile {
 export interface SearchCandidate {
   url: string;
   owner: string;
+  ownerType?: "User" | "Organization";
   name: string;
   fullName: string;
   description: string | null;
   topics: readonly string[];
   stars: number;
+  ownerFollowers?: number | null;
   forks: number;
   language: string | null;
   isFork: boolean;

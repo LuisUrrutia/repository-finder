@@ -8,6 +8,7 @@ import { runCli } from "../src/cli/index";
 import { EXIT_CODE_PARTIAL_FAILURE, EXIT_CODE_RATE_LIMIT_EXHAUSTED, EXIT_CODE_SUCCESS, type ScanWarning, type SearchCandidate } from "../src/domain/types";
 import { createCliIo, createFakeCliDependencies, createTempCliCacheDir, emptyScanResult, runCliForTest } from "./cli-harness";
 import { FakeGitHubClient, createFakeGitHubApiError } from "./fakes/fake-github-client";
+import { cloneRepo, GITHUB_FIXTURE_REPOS } from "./fixtures/github";
 
 test("prints expanded help without selecting a GitHub client", async () => {
   const io = createCliIo();
@@ -23,6 +24,7 @@ test("prints expanded help without selecting a GitHub client", async () => {
   expect(io.stdout.join("\n")).toContain("--format <json|csv>");
   expect(io.stdout.join("\n")).toContain("@path");
   expect(io.stdout.join("\n")).toContain("--max-repos <n>");
+  expect(io.stdout.join("\n")).toContain("--ignore-organizations");
   expect(io.stderr.join("\n")).toBe("");
 });
 
@@ -369,6 +371,61 @@ test("--ignore-forks omits fork candidates from emitted output", async () => {
   expect(output.map((candidate) => candidate.fullName)).toEqual(["alice/non-fork"]);
 });
 
+test("--ignore-organizations omits organization-owned candidates from metadata scans", async () => {
+  const io = createCliIo();
+  const client = new FakeGitHubClient();
+  const exitCode = await runCli(["dotfiles", "--ignore-organizations", "alice"], io.writers, createFakeCliDependencies(client));
+  const output = JSON.parse(io.stdout.join("\n")) as Record<string, unknown>[];
+
+  expect(exitCode).toBe(EXIT_CODE_SUCCESS);
+  expect(output.map((candidate) => candidate.fullName)).toEqual(["alice/dotfiles", "alice/terminal-setup"]);
+});
+
+test("--ignore-organizations also filters code-search candidates", async () => {
+  const io = createCliIo();
+  const client = new FakeGitHubClient();
+  const exitCode = await runCli(["--code-search", "path:**/.claude/settings.json", "--ignore-organizations"], io.writers, {
+    ...createFakeCliDependencies(client),
+    scanCodeSearch: async () => ({
+      candidates: [
+        candidateForCli("alice/user-owned", 0, "2026-05-01T10:00:00Z", { ownerType: "User" }),
+        candidateForCli("acme/org-owned", 0, "2026-05-02T10:00:00Z", { ownerType: "Organization" }),
+      ],
+      warnings: [],
+      partialFailure: false,
+      exitCode: EXIT_CODE_SUCCESS,
+    }),
+  });
+  const output = JSON.parse(io.stdout.join("\n")) as Record<string, unknown>[];
+
+  expect(exitCode).toBe(EXIT_CODE_SUCCESS);
+  expect(output.map((candidate) => candidate.fullName)).toEqual(["alice/user-owned"]);
+});
+
+test("--ignore-organizations rejects stale repository cache entries that predate owner type metadata", async () => {
+  const cacheDir = await createTempCliCacheDir("octosift-stale-owner-type-test-");
+  const cache = new FileCache({ baseDir: cacheDir });
+  const staleRepository = { ...cloneRepo(GITHUB_FIXTURE_REPOS[2]), owner: "shared" };
+  delete staleRepository.ownerType;
+  await cache.write(
+    "repository:repository-v1:rest-token:test-token:sha256:stable:shared/shared-dotfiles:default",
+    staleRepository,
+    60,
+  );
+
+  const io = createCliIo();
+  const client = new FakeGitHubClient();
+  const exitCode = await runCli(
+    ["--code-search", "org-filter", "--sort", "owner-followers", "--ignore-organizations"],
+    io.writers,
+    createFakeCliDependencies(client, { cacheDir }),
+  );
+  const output = JSON.parse(io.stdout.join("\n")) as Record<string, unknown>[];
+
+  expect(exitCode).toBe(EXIT_CODE_SUCCESS);
+  expect(output).toEqual([]);
+});
+
 test("code search mode emits repository JSON with score zero sorted by pushedAt", async () => {
   const io = createCliIo();
   const client = new FakeGitHubClient();
@@ -453,6 +510,51 @@ test("code search mode can sort candidates by matched file size", async () => {
     "searchCode:settings filename:settings.json path:.claude",
     "resolveDefaultBranchFileMetadata:alice/dotfiles/.claude/settings.json",
     "resolveDefaultBranchFileMetadata:bob/config/.claude/settings.json",
+  ]);
+});
+
+test("code search mode can sort candidates by repository stars", async () => {
+  const io = createCliIo();
+  const client = new FakeGitHubClient();
+  const exitCode = await runCli(["--code-search", "settings path:**/.claude/settings.json", "--code-search-pages", "2", "--sort", "stars"], io.writers, createFakeCliDependencies(client));
+  const output = JSON.parse(io.stdout.join("\n")) as Record<string, unknown>[];
+
+  expect(exitCode).toBe(EXIT_CODE_SUCCESS);
+  expect(output.map((candidate) => candidate.fullName)).toEqual(["bob/config", "alice/dotfiles"]);
+  expect(output.map((candidate) => candidate.stars)).toEqual([90, 42]);
+  expect(client.callOrder).toEqual([
+    "searchCode:settings filename:settings.json path:.claude",
+    "searchCode:settings filename:settings.json path:.claude",
+    "getRepository:alice/dotfiles",
+    "getRepository:bob/config",
+    "getRepository:charlie/workstation",
+  ]);
+});
+
+test("code search mode can sort by owner followers and emits the metric", async () => {
+  const io = createCliIo();
+  const client = new FakeGitHubClient();
+  const exitCode = await runCli(["--code-search", "settings path:**/.claude/settings.json", "--code-search-pages", "2", "--sort", "owner-followers"], io.writers, createFakeCliDependencies(client));
+  const output = JSON.parse(io.stdout.join("\n")) as Record<string, unknown>[];
+
+  expect(exitCode).toBe(EXIT_CODE_SUCCESS);
+  expect(output.map((candidate) => candidate.fullName)).toEqual(["bob/config", "alice/dotfiles"]);
+  expect(output.map((candidate) => candidate.ownerFollowers)).toEqual([120, 12]);
+  expect(output.map((candidate) => candidate.stars)).toEqual([90, 42]);
+  expect(Object.keys(output[0])).toEqual([
+    "url",
+    "fullName",
+    "description",
+    "stars",
+    "ownerFollowers",
+    "forks",
+    "language",
+    "isFork",
+    "isArchived",
+    "updatedAt",
+    "pushedAt",
+    "matchedFiles",
+    "score",
   ]);
 });
 

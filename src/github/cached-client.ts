@@ -1,9 +1,9 @@
-import type { CodeSearchResult, Contributor, RepoMetadata } from "../domain/types";
+import type { CodeSearchResult, Contributor, GitHubOwnerProfile, RepoMetadata } from "../domain/types";
 import type { GitHubCachePartition, GitHubClient, GitHubCodeSearchOptions, GitHubFileMetadata, GitHubListOptions, GitHubSizedFileMetadata } from "./client";
 import { FileCache } from "../cache/file-cache";
 import { GitHubCachePolicy } from "./cache-policy";
 
-export { codeSearchCacheKey, defaultBranchFileCacheKey, defaultBranchFileMetadataCacheKey, defaultCacheTtlSeconds, repoContributorsCacheKey, userReposCacheKey } from "./cache-policy";
+export { codeSearchCacheKey, defaultBranchFileCacheKey, defaultBranchFileMetadataCacheKey, defaultCacheTtlSeconds, ownerProfileCacheKey, repoContributorsCacheKey, repositoryCacheKey, userReposCacheKey } from "./cache-policy";
 
 export interface CachedGitHubClientOptions {
   cache?: FileCache;
@@ -18,6 +18,14 @@ export class CachedGitHubClient implements GitHubClient {
   constructor(inner: GitHubClient, options: CachedGitHubClientOptions = {}) {
     this.inner = inner;
     this.cachePolicy = new GitHubCachePolicy(options);
+  }
+
+  async getOwnerProfile(username: string): Promise<GitHubOwnerProfile> {
+    return this.cachePolicy.readOwnerProfile(username, () => this.inner.getOwnerProfile(username));
+  }
+
+  async getRepository(owner: string, repo: string): Promise<RepoMetadata> {
+    return this.cachePolicy.readRepository(owner, repo, () => this.inner.getRepository(owner, repo));
   }
 
   async listUserRepos(username: string, options: GitHubListOptions = {}): Promise<readonly RepoMetadata[]> {

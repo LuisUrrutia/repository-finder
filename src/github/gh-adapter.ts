@@ -1,6 +1,6 @@
-import type { CodeSearchResult, Contributor, RepoMetadata } from "../domain/types";
+import type { CodeSearchResult, Contributor, GitHubOwnerProfile, RepoMetadata } from "../domain/types";
 import { GitHubClientError, type GitHubClient, type GitHubCodeSearchOptions, type GitHubFileMetadata, type GitHubListOptions, type GitHubSizedFileMetadata } from "./client";
-import { mapGitHubCodeSearchResult, mapGitHubContributor, mapGitHubRepo } from "./response-mapping";
+import { mapGitHubCodeSearchResult, mapGitHubContributor, mapGitHubOwnerProfile, mapGitHubRepo } from "./response-mapping";
 
 export interface GhCommand {
   command: string;
@@ -23,6 +23,7 @@ export interface GhGitHubClientOptions {
 
 type GitHubRepoResponse = Parameters<typeof mapGitHubRepo>[0];
 type GitHubContributorResponse = Parameters<typeof mapGitHubContributor>[0];
+type GitHubOwnerProfileResponse = Parameters<typeof mapGitHubOwnerProfile>[0];
 type GitHubCodeSearchResponse = Parameters<typeof mapGitHubCodeSearchResult>[0];
 
 interface GitHubContentsFileResponse {
@@ -38,6 +39,19 @@ export class GhGitHubClient implements GitHubClient {
   constructor(options: GhGitHubClientOptions) {
     this.run = options.run;
     this.env = options.env ?? {};
+  }
+
+  async getOwnerProfile(username: string): Promise<GitHubOwnerProfile> {
+    const endpoint = `/users/${encodeSafeSegment(username, "/users")}`;
+    const result = await this.callSingleApi(endpoint);
+    return mapGitHubOwnerProfile(parseOwnerProfileResponse(result.stdout, endpoint));
+  }
+
+  async getRepository(owner: string, repo: string): Promise<RepoMetadata> {
+    const ownerEndpoint = `/repos/${encodeSafeSegment(owner, "/repos")}`;
+    const endpoint = `${ownerEndpoint}/${encodeSafeSegment(repo, ownerEndpoint)}`;
+    const result = await this.callSingleApi(endpoint);
+    return mapGitHubRepo(parseJsonObject<GitHubRepoResponse>(result.stdout, endpoint));
   }
 
   async listUserRepos(username: string, options: GitHubListOptions = {}): Promise<readonly RepoMetadata[]> {
@@ -75,6 +89,31 @@ export class GhGitHubClient implements GitHubClient {
       const result = await this.run({
         command: "gh",
         args: ["api", endpoint, "--method", "GET", "-F", `per_page=${perPage}`, "--paginate"],
+        env: {
+          ...definedEnv(this.env),
+          GH_PROMPT_DISABLED: "1",
+        },
+      });
+
+      if (result.status !== undefined && result.status !== 0) {
+        throw mapGhApiFailure({ endpoint, stdout: result.stdout, stderr: result.stderr, status: result.status });
+      }
+
+      return result;
+    } catch (error) {
+      if (error instanceof GitHubClientError) {
+        throw error;
+      }
+
+      throw mapGhApiFailure({ endpoint, error });
+    }
+  }
+
+  private async callSingleApi(endpoint: string): Promise<GhCommandResult> {
+    try {
+      const result = await this.run({
+        command: "gh",
+        args: ["api", endpoint, "--method", "GET"],
         env: {
           ...definedEnv(this.env),
           GH_PROMPT_DISABLED: "1",
@@ -381,6 +420,25 @@ function parseCodeSearchResponse(stdout: string, endpoint: string): GitHubCodeSe
   }
 
   return parsed;
+}
+
+function parseOwnerProfileResponse(stdout: string, endpoint: string): GitHubOwnerProfileResponse {
+  const parsed = parseJsonObject<Record<string, unknown>>(stdout, endpoint);
+
+  if (!isOwnerProfileResponse(parsed)) {
+    throw new GitHubClientError({ kind: "partial", endpoint, message: `gh returned an invalid owner profile response for ${endpoint}` });
+  }
+
+  return parsed;
+}
+
+function isOwnerProfileResponse(value: unknown): value is GitHubOwnerProfileResponse {
+  return isJsonObject(value)
+    && typeof value.login === "string"
+    && value.login.length > 0
+    && typeof value.followers === "number"
+    && Number.isInteger(value.followers)
+    && value.followers >= 0;
 }
 
 function isCodeSearchResponse(value: unknown): value is GitHubCodeSearchResponse {

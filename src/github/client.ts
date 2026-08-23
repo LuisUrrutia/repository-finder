@@ -1,4 +1,4 @@
-import type { CodeSearchResult, Contributor, RateLimitInfo, RepoMetadata, ScanWarning } from "../domain/types";
+import type { CodeSearchResult, Contributor, GitHubOwnerProfile, RateLimitInfo, RepoMetadata, ScanWarning } from "../domain/types";
 
 export interface GitHubListOptions {
   perPage?: number;
@@ -19,6 +19,8 @@ export interface GitHubSizedFileMetadata extends GitHubFileMetadata {
 }
 
 export interface GitHubClient {
+  getOwnerProfile(username: string): Promise<GitHubOwnerProfile>;
+  getRepository(owner: string, repo: string): Promise<RepoMetadata>;
   listUserRepos(username: string, options?: GitHubListOptions): Promise<readonly RepoMetadata[]>;
   listRepoContributors(owner: string, repo: string, options?: GitHubListOptions): Promise<readonly Contributor[]>;
   searchCode(query: string, options?: GitHubCodeSearchOptions): Promise<CodeSearchResult>;

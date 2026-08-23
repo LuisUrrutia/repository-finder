@@ -1,4 +1,4 @@
-import type { CodeSearchMatch, CodeSearchResult, Contributor, RepoMetadata } from "../domain/types";
+import type { CodeSearchMatch, CodeSearchResult, Contributor, GitHubOwnerProfile, RepoMetadata } from "../domain/types";
 import { isBotContributor } from "../rules/bots";
 
 interface GitHubRepoResponse {
@@ -7,15 +7,15 @@ interface GitHubRepoResponse {
   html_url: string;
   description?: string | null;
   topics?: unknown;
-  stargazers_count: number;
-  forks_count: number;
-  size: number;
+  stargazers_count?: number;
+  forks_count?: number;
+  size?: number;
   language?: string | null;
-  fork: boolean;
-  archived: boolean;
+  fork?: boolean;
+  archived?: boolean;
   updated_at?: string | null;
   pushed_at?: string | null;
-  owner: { login: string };
+  owner: { login: string; type?: string };
 }
 
 interface GitHubContributorResponse {
@@ -23,6 +23,11 @@ interface GitHubContributorResponse {
   html_url: string;
   contributions: number;
   type?: string | null;
+}
+
+interface GitHubOwnerProfileResponse {
+  login: string;
+  followers: number;
 }
 
 interface GitHubCodeSearchItemResponse {
@@ -42,20 +47,25 @@ interface GitHubCodeSearchResponse {
 export function mapGitHubRepo(repo: GitHubRepoResponse): RepoMetadata {
   return {
     owner: repo.owner.login,
+    ownerType: repo.owner.type === "Organization" ? "Organization" : repo.owner.type === "User" ? "User" : undefined,
     name: repo.name,
     fullName: repo.full_name,
     url: repo.html_url,
     description: repo.description ?? null,
     topics: Array.isArray(repo.topics) ? repo.topics : [],
-    stars: repo.stargazers_count,
-    forks: repo.forks_count,
-    size: repo.size,
+    stars: nonNegativeIntegerOrZero(repo.stargazers_count),
+    forks: nonNegativeIntegerOrZero(repo.forks_count),
+    size: nonNegativeIntegerOrZero(repo.size),
     language: repo.language ?? null,
-    isFork: repo.fork,
-    isArchived: repo.archived,
+    isFork: repo.fork === true,
+    isArchived: repo.archived === true,
     updatedAt: repo.updated_at ?? null,
     pushedAt: repo.pushed_at ?? null,
   };
+}
+
+function nonNegativeIntegerOrZero(value: number | undefined): number {
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 ? value : 0;
 }
 
 export function mapGitHubContributor(contributor: GitHubContributorResponse): Contributor {
@@ -64,6 +74,13 @@ export function mapGitHubContributor(contributor: GitHubContributorResponse): Co
     url: contributor.html_url,
     contributions: contributor.contributions,
     isBot: isBotContributor(contributor),
+  };
+}
+
+export function mapGitHubOwnerProfile(profile: GitHubOwnerProfileResponse): GitHubOwnerProfile {
+  return {
+    login: profile.login,
+    followers: profile.followers,
   };
 }
 

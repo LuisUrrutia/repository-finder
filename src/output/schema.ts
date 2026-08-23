@@ -1,10 +1,11 @@
 import { DEFAULT_SEARCH_CANDIDATE_FIELDS, SEARCH_CANDIDATE_FIELDS, type MatchedFile, type SearchCandidate, type MatchedSignal } from "../domain/types";
 
-type OutputCandidateField = (typeof SEARCH_CANDIDATE_FIELDS)[number];
+type OutputCandidateField = (typeof SEARCH_CANDIDATE_FIELDS)[number] | "ownerFollowers";
 
 export interface OutputOptions {
   verbose?: boolean;
   includeMatchedFiles?: boolean;
+  includeOwnerFollowers?: boolean;
 }
 
 export interface OutputMatchedSignal extends Record<keyof MatchedSignal, string | number> {
@@ -24,15 +25,19 @@ export interface OutputMatchedFile {
 export type OutputCandidate = Partial<Record<OutputCandidateField, unknown>>;
 
 function selectOutputFields(options: OutputOptions = {}): readonly OutputCandidateField[] {
-  if (options.verbose === true) {
-    return SEARCH_CANDIDATE_FIELDS;
+  let fields: readonly OutputCandidateField[] = options.verbose === true
+    ? SEARCH_CANDIDATE_FIELDS
+    : DEFAULT_SEARCH_CANDIDATE_FIELDS;
+
+  if (options.includeMatchedFiles === true && options.verbose !== true) {
+    fields = insertAfter(fields, "pushedAt", "matchedFiles");
   }
 
-  if (options.includeMatchedFiles === true) {
-    return insertAfter(DEFAULT_SEARCH_CANDIDATE_FIELDS, "pushedAt", "matchedFiles");
+  if (options.includeOwnerFollowers === true) {
+    fields = insertAfter(fields, "stars", "ownerFollowers");
   }
 
-  return DEFAULT_SEARCH_CANDIDATE_FIELDS;
+  return fields;
 }
 
 function insertAfter(
@@ -137,7 +142,7 @@ function serializeCsvValue(field: OutputCandidateField, candidate: SearchCandida
 
   const value = candidate[field];
 
-  if (value === null) {
+  if (value === null || value === undefined) {
     return "";
   }
 

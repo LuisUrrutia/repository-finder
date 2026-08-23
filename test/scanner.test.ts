@@ -277,6 +277,52 @@ test("code search scanner can sort candidates by matched default-branch file siz
   expect(result.candidates.some((candidate) => candidate.fullName === "charlie/workstation")).toBe(false);
 });
 
+test("code search scanner can sort candidates by complete repository star metadata", async () => {
+  const client = new FakeGitHubClient();
+  const result = await scanCodeSearch("settings path:**/.claude/settings.json", client, { pages: 2, sort: "stars" });
+
+  expect(result.exitCode).toBe(EXIT_CODE_SUCCESS);
+  expect(result.candidates.map((candidate) => candidate.fullName)).toEqual(["bob/config", "alice/dotfiles"]);
+  expect(result.candidates.map((candidate) => candidate.stars)).toEqual([90, 42]);
+  expect(client.callOrder).toEqual([
+    "searchCode:settings filename:settings.json path:.claude",
+    "searchCode:settings filename:settings.json path:.claude",
+    "getRepository:alice/dotfiles",
+    "getRepository:bob/config",
+    "getRepository:charlie/workstation",
+  ]);
+});
+
+test("code search scanner can sort candidates by cached owner follower metric", async () => {
+  const client = new FakeGitHubClient();
+  const result = await scanCodeSearch("settings path:**/.claude/settings.json", client, { pages: 2, sort: "owner-followers" });
+
+  expect(result.exitCode).toBe(EXIT_CODE_SUCCESS);
+  expect(result.candidates.map((candidate) => candidate.fullName)).toEqual(["bob/config", "alice/dotfiles"]);
+  expect(result.candidates.map((candidate) => candidate.ownerFollowers)).toEqual([120, 12]);
+  expect(client.callOrder).toEqual([
+    "searchCode:settings filename:settings.json path:.claude",
+    "searchCode:settings filename:settings.json path:.claude",
+    "getRepository:alice/dotfiles",
+    "getRepository:bob/config",
+    "getRepository:charlie/workstation",
+    "getOwnerProfile:alice",
+    "getOwnerProfile:bob",
+  ]);
+});
+
+test("code search owner follower sorting retains candidates with missing metrics and reports partial output", async () => {
+  const client = new FakeGitHubClient();
+  client.queueFailure("getOwnerProfile", "bob", createFakeGitHubApiError(403, "profile forbidden"));
+
+  const result = await scanCodeSearch("settings path:**/.claude/settings.json", client, { pages: 2, sort: "owner-followers" });
+
+  expect(result.exitCode).toBe(EXIT_CODE_PARTIAL_FAILURE);
+  expect(result.candidates.map((candidate) => candidate.fullName)).toEqual(["alice/dotfiles", "bob/config"]);
+  expect(result.candidates.map((candidate) => candidate.ownerFollowers)).toEqual([12, null]);
+  expect(result.warnings[0]).toMatchObject({ code: "partial-failure", input: "settings path:**/.claude/settings.json" });
+});
+
 test("code search scanner honors item limit before fetching later pages", async () => {
   const client = new FakeGitHubClient();
   const result = await scanCodeSearch("settings path:**/.claude/settings.json", client, { pages: 3, limit: 1 });
@@ -345,6 +391,14 @@ class ManyContributorsClient implements GitHubClient {
 
   constructor(private readonly humanCount: number) {}
 
+  async getOwnerProfile(username: string) {
+    return { login: username, followers: 0 };
+  }
+
+  async getRepository(_owner: string, _repo: string): Promise<RepoMetadata> {
+    return cloneRepo(GITHUB_FIXTURE_REPOS[0]);
+  }
+
   async listRepoContributors(owner: string, repo: string): Promise<readonly Contributor[]> {
     this.callOrder.push(`listRepoContributors:${owner}/${repo}`);
     const contributors: Contributor[] = [{ login: "dependabot[bot]", url: "https://github.com/apps/dependabot", contributions: 1, isBot: true }];
@@ -377,6 +431,14 @@ class ManyContributorsClient implements GitHubClient {
 class PatternBotContributorClient implements GitHubClient {
   readonly callOrder: string[] = [];
 
+  async getOwnerProfile(username: string) {
+    return { login: username, followers: 0 };
+  }
+
+  async getRepository(_owner: string, _repo: string): Promise<RepoMetadata> {
+    return cloneRepo(GITHUB_FIXTURE_REPOS[0]);
+  }
+
   async listRepoContributors(owner: string, repo: string): Promise<readonly Contributor[]> {
     this.callOrder.push(`listRepoContributors:${owner}/${repo}`);
     return [
@@ -405,6 +467,14 @@ class PatternBotContributorClient implements GitHubClient {
 
 class MixedIntentClient implements GitHubClient {
   readonly callOrder: string[] = [];
+
+  async getOwnerProfile(username: string) {
+    return { login: username, followers: 0 };
+  }
+
+  async getRepository(_owner: string, _repo: string): Promise<RepoMetadata> {
+    return cloneRepo(GITHUB_FIXTURE_REPOS[0]);
+  }
 
   async listRepoContributors(): Promise<readonly Contributor[]> {
     return [];
@@ -440,6 +510,14 @@ class MixedIntentClient implements GitHubClient {
 
 class EmptyRepositoryClient implements GitHubClient {
   readonly callOrder: string[] = [];
+
+  async getOwnerProfile(username: string) {
+    return { login: username, followers: 0 };
+  }
+
+  async getRepository(_owner: string, _repo: string): Promise<RepoMetadata> {
+    return cloneRepo(GITHUB_FIXTURE_REPOS[0]);
+  }
 
   async listRepoContributors(): Promise<readonly Contributor[]> {
     return [];
@@ -480,6 +558,14 @@ class EmptyRepositoryClient implements GitHubClient {
 }
 
 class StructuredFailureClient implements GitHubClient {
+  async getOwnerProfile(username: string) {
+    return { login: username, followers: 0 };
+  }
+
+  async getRepository(_owner: string, _repo: string): Promise<RepoMetadata> {
+    return cloneRepo(GITHUB_FIXTURE_REPOS[0]);
+  }
+
   async listUserRepos(): Promise<readonly RepoMetadata[]> {
     return [];
   }
@@ -502,6 +588,14 @@ class StructuredFailureClient implements GitHubClient {
 }
 
 class IncompleteCodeSearchClient implements GitHubClient {
+  async getOwnerProfile(username: string) {
+    return { login: username, followers: 0 };
+  }
+
+  async getRepository(_owner: string, _repo: string): Promise<RepoMetadata> {
+    return cloneRepo(GITHUB_FIXTURE_REPOS[0]);
+  }
+
   async listUserRepos(): Promise<readonly RepoMetadata[]> {
     return [];
   }
